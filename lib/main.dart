@@ -17,8 +17,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr_FR');
   Intl.defaultLocale = 'fr_FR';
-  // Pour brancher le vrai backend : remplacer MockApi() par votre implémentation de CardioApi.
+
   final CardioApi api = MockApi();
+
   runApp(MultiProvider(
     providers: [
       Provider<CardioApi>.value(value: api),
@@ -31,10 +32,12 @@ Future<void> main() async {
 
 class CardioCareApp extends StatelessWidget {
   const CardioCareApp({super.key});
+
   @override
   Widget build(BuildContext context) {
     final user = context.watch<AppState>().user;
     final isDoctor = user?.role == Role.doctor;
+
     return MaterialApp(
       title: 'CardioCare',
       debugShowCheckedModeBanner: false,
@@ -42,7 +45,9 @@ class CardioCareApp extends StatelessWidget {
       locale: const Locale('fr', 'FR'),
       supportedLocales: const [Locale('fr', 'FR')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: user == null ? const AuthScreen() : (isDoctor ? const DoctorShell() : const PatientShell()),
+      home: user == null
+          ? const AuthScreen()
+          : (isDoctor ? const DoctorShell() : const PatientShell()),
     );
   }
 }
