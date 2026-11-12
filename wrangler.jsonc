@@ -1,0 +1,7 @@
+{
+  "name": "watch",
+  "compatibility_date": "2026-11-10",
+  "assets": {
+    "directory": "./build/web"
+  }
+}

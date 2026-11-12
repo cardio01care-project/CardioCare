@@ -13,9 +13,19 @@ Choisissez **Patient** ou **Médecin**, créez votre compte et confirmez votre a
 
 ### Mot de passe oublié
 
-Dans **Supabase → Authentication → URL Configuration → Redirect URLs**, ajoutez `cardiocare://reset-password` pour Android et iOS. Pour la version web, ajoutez aussi l’URL exacte où la page de connexion est hébergée. Si vous avez personnalisé le modèle d’e-mail **Reset Password**, son bouton doit utiliser `{{ .ConfirmationURL }}`.
+Le bouton ouvre directement la récupération par e-mail. L’option **Utiliser mon code de secours** permet aussi de récupérer le compte sans e-mail. À la première connexion après activation, chaque patient ou médecin peut copier sa clé. Le profil permet de la remplacer. Après une récupération avec la clé, la nouvelle clé remplace l’ancienne. Après cinq clés incorrectes, la vérification est suspendue pendant une heure.
 
-Depuis la connexion patient ou médecin, touchez **Mot de passe oublié ?**, saisissez l’adresse du compte et ouvrez le lien sur l’appareil qui a fait la demande (dans le même navigateur pour le web). Confirmez le nouveau mot de passe, puis touchez **Se reconnecter** et choisissez le rôle du compte.
+Pour activer l’option de secours dans Supabase, exécutez `supabase/migrations/202611120001_recovery_keys.sql` dans le SQL Editor du projet, puis déployez la fonction depuis ce dossier :
+
+```bash
+supabase functions deploy reset-with-code --no-verify-jwt --project-ref exmucforycvmioqbapky
+```
+
+La fonction publique vérifie la clé avant de modifier le mot de passe. La génération depuis le profil exige une session authentifiée. Le parcours par e-mail reste accessible aux utilisateurs sans clé.
+
+Dans **Supabase → Authentication → Email Templates → Reset Password**, utilisez **Votre code CardioCare** comme objet et copiez le contenu de `supabase/templates/recovery.html` dans le corps du message. Enregistrez le modèle. Dans les réglages du fournisseur Email, réglez **Email OTP Length** sur **8**. Configurez le serveur SMTP du projet pour envoyer les codes aux utilisateurs.
+
+Depuis **Mot de passe oublié ?**, indiquez votre adresse, saisissez le code reçu puis confirmez un nouveau mot de passe d’au moins six caractères. Le renvoi du code est disponible après 60 secondes. Reconnectez-vous avec le rôle du compte.
 
 ### Android : à ajouter après `flutter create`
 `android/app/build.gradle` : `minSdkVersion 26` (Android 8+).

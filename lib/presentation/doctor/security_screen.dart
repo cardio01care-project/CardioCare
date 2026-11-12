@@ -147,8 +147,8 @@ class _SecurityScreenState extends State<SecurityScreen> {
                       if (value == null || value.isEmpty) {
                         return 'Veuillez saisir un nouveau mot de passe';
                       }
-                      if (value.length < 8) {
-                        return 'Minimum 8 caractères';
+                      if (value.length < 6) {
+                        return 'Minimum 6 caractères';
                       }
                       if (value == _currentPasswordController.text) {
                         return 'Choisissez un mot de passe différent';
@@ -167,7 +167,7 @@ class _SecurityScreenState extends State<SecurityScreen> {
                       SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Utilisez au moins 8 caractères.',
+                          'Utilisez au moins 6 caractères.',
                           style: TextStyle(
                             fontSize: 12,
                             color: C.muted,

@@ -9,8 +9,8 @@ import 'data/api.dart';
 import 'data/mock_api.dart';
 import 'data/models.dart';
 import 'domain/monitor_controller.dart';
-import 'presentation/auth/auth_screen.dart';
-import 'presentation/auth/password_reset_screen.dart';
+import 'presentation/login/connexion.dart';
+import 'presentation/login/commun/mot_de_passe_oublie.dart';
 import 'presentation/doctor/doctor_shell.dart';
 import 'presentation/patient/patient_shell.dart';
 import 'state/app_state.dart';
@@ -29,17 +29,20 @@ Future<void> main() async {
     final supabase = await Supabase.initialize(url: url, publishableKey: key);
     auth = supabase.client.auth;
   }
-  runApp(CardioCareApp(auth: auth));
+  runApp(CardioCareApp(
+      auth: auth, client: auth == null ? null : Supabase.instance.client));
 }
 
 class CardioCareApp extends StatelessWidget {
-  const CardioCareApp({super.key, this.auth});
+  const CardioCareApp({super.key, this.auth, this.client});
+  final SupabaseClient? client;
   final GoTrueClient? auth;
 
   @override
   Widget build(BuildContext context) => ChangeNotifierProvider(
         create: (_) => AppState(auth),
-        child: const _SessionApp(),
+        child: Provider<SupabaseClient?>.value(
+            value: client, child: const _SessionApp()),
       );
 }
 
@@ -71,8 +74,10 @@ class _SessionApp extends StatelessWidget {
               : state.recoveringPassword
                   ? const PasswordResetScreen(recovery: true)
                   : user == null
-                      ? const AuthScreen()
-                      : (isDoctor ? const DoctorShell() : const PatientShell()),
+                      ? const LoginScreen()
+                      : isDoctor
+                              ? const DoctorShell()
+                              : const PatientShell(),
         ));
   }
 }

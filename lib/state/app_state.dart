@@ -41,6 +41,7 @@ class AppState extends ChangeNotifier {
     recoveryLinkFailed = false;
     notifyListeners();
   }
+
   bool get recoveringPassword => _recoveryUser != null;
   UserProfile? user;
   bool photoSaveFailed = false;
@@ -148,6 +149,8 @@ class AppState extends ChangeNotifier {
         'invalid_credentials' => 'E-mail ou mot de passe incorrect.',
         'email_not_confirmed' =>
           'Confirmez votre adresse e-mail avant de vous connecter.',
+        'otp_expired' =>
+          'Code incorrect ou expiré. Vérifiez le code ou demandez-en un nouveau.',
         'weak_password' => 'Choisissez un mot de passe plus robuste.',
         'over_email_send_rate_limit' =>
           'La limite d’envoi d’e-mails du projet est atteinte. Réessayez plus tard.',
@@ -159,18 +162,34 @@ class AppState extends ChangeNotifier {
     if (email.trim().isEmpty)
       throw Exception('Saisissez votre adresse e-mail.');
     try {
-      await _client.resetPasswordForEmail(email.trim(),
-          redirectTo: kIsWeb
-              ? Uri.base.resolve(Uri.base.path).toString()
-              : 'cardiocare://reset-password');
+      await _client.resetPasswordForEmail(email.trim());
     } on AuthException catch (e) {
       throw _message(e);
     }
   }
 
+  Future<void> verifyResetCode(String email, String code) async {
+    _submitting = true;
+    try {
+      final result = await _client.verifyOTP(
+          email: email.trim(), token: code, type: OtpType.recovery);
+      final session = result.session;
+      if (session == null || session.user.id != _client.currentUser?.id) {
+        throw Exception('Demandez un nouveau code.');
+      }
+      _recoveryUser = session.user.id;
+      recoveryLinkFailed = false;
+      _applySession(session);
+    } on AuthException catch (e) {
+      throw _message(e);
+    } finally {
+      _submitting = false;
+    }
+  }
+
   Future<void> finishPasswordReset(String password) async {
     if (_recoveryUser == null || _client.currentUser?.id != _recoveryUser) {
-      throw Exception('Ouvrez un nouveau lien de réinitialisation.');
+      throw Exception('Demandez un nouveau code de réinitialisation.');
     }
     try {
       await _client.updateUser(UserAttributes(password: password));
