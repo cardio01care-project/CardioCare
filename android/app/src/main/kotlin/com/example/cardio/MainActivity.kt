@@ -1,4 +1,4 @@
-package com.example.cardiocare
+package com.example.cardio
 
 import io.flutter.embedding.android.FlutterActivity
 

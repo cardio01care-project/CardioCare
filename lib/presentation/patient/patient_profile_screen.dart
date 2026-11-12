@@ -8,7 +8,6 @@ import '../../state/app_state.dart';
 import 'link_doctor_screen.dart';
 import 'notifications_settings_screen.dart';
 import 'thresholds_info_screen.dart';
-import 'display_preferences_screen.dart';
 
 class PatientProfileScreen extends StatelessWidget {
   const PatientProfileScreen({super.key});
@@ -171,7 +170,7 @@ class PatientProfileScreen extends StatelessWidget {
         const SizedBox(height: 14),
         Row(
           children: [
-            Avatar(u.name, radius: 34),
+            ProfileAvatar(u.id, u.name, radius: 34),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -246,32 +245,6 @@ class PatientProfileScreen extends StatelessWidget {
             MaterialPageRoute(
               builder: (_) => const ThresholdsInfoScreen(),
             ),
-          ),
-        ),
-        AppCard(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: EdgeInsets.zero,
-          child: ListTile(
-            leading: const Icon(
-              Icons.palette_outlined,
-              color: C.red,
-            ),
-            title: const Text(
-              'Préférences d’affichage',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: const Text(
-              'Thème, taille du texte et accessibilité',
-            ),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const DisplayPreferencesScreen(),
-                ),
-              );
-            },
           ),
         ),
         _Tile(

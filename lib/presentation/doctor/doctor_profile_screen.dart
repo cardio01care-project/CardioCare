@@ -33,7 +33,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        Center(child: Avatar(u.name, radius: 40)),
+        Center(child: ProfileAvatar(u.id, u.name, radius: 40)),
         const SizedBox(height: 8),
         Center(
           child: Text(

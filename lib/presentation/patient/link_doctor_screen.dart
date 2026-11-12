@@ -28,7 +28,7 @@ class _LinkDoctorScreenState extends State<LinkDoctorScreen> {
     });
     try {
       await context.read<CardioApi>().redeemDoctorCode(_code.text.trim());
-      await context.read<AppState>().refreshLink();
+      await context.read<AppState>().refreshLink(context.read<CardioApi>());
     } catch (e) {
       if (mounted)
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -123,7 +123,7 @@ class _LinkDoctorScreenState extends State<LinkDoctorScreen> {
           ])),
           if (link.status == LinkStatus.pending)
             TextButton.icon(
-                onPressed: () => context.read<AppState>().refreshLink(),
+                onPressed: () => context.read<AppState>().refreshLink(context.read<CardioApi>()),
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('Actualiser')),
         ],
@@ -131,3 +131,4 @@ class _LinkDoctorScreenState extends State<LinkDoctorScreen> {
     );
   }
 }
+

@@ -9,7 +9,13 @@ flutter pub get
 flutter run
 flutter test
 ```
-Connexion de démonstration : n'importe quel e-mail / mot de passe, en choisissant le rôle **Patient** ou **Médecin**.
+Choisissez **Patient** ou **Médecin**, créez votre compte et confirmez votre adresse par e-mail. Reconnectez-vous avec ce rôle. Le projet Supabase est configuré dans l’application. Pour utiliser un autre projet, passez `--dart-define=SUPABASE_URL=...` et `--dart-define=SUPABASE_PUBLISHABLE_KEY=...` à `flutter run`. Le rôle choisi sert à ouvrir l’espace pédagogique correspondant. Les données de suivi restent simulées en mémoire.
+
+### Mot de passe oublié
+
+Dans **Supabase → Authentication → URL Configuration → Redirect URLs**, ajoutez `cardiocare://reset-password` pour Android et iOS. Pour la version web, ajoutez aussi l’URL exacte où la page de connexion est hébergée. Si vous avez personnalisé le modèle d’e-mail **Reset Password**, son bouton doit utiliser `{{ .ConfirmationURL }}`.
+
+Depuis la connexion patient ou médecin, touchez **Mot de passe oublié ?**, saisissez l’adresse du compte et ouvrez le lien sur l’appareil qui a fait la demande (dans le même navigateur pour le web). Confirmez le nouveau mot de passe, puis touchez **Se reconnecter** et choisissez le rôle du compte.
 
 ### Android : à ajouter après `flutter create`
 `android/app/build.gradle` : `minSdkVersion 26` (Android 8+).
@@ -26,7 +32,7 @@ Connexion de démonstration : n'importe quel e-mail / mot de passe, en choisissa
 
 ## Démo sans capteur
 Patient > Accueil > carte « Capteur » > **Mode simulation** > scénario *Tachycardie* : après 30 s, l'alerte se déclenche
-et l'écran « Alerte cardiaque » s'ouvre. Se déconnecter, se reconnecter en **Médecin** : l'alerte apparaît dans la liste.
+et l'écran « Alerte cardiaque » s'ouvre.
 
 ## Brancher le backend
 Tout passe par `lib/data/api.dart` (interface `CardioApi`). Le développeur backend écrit `class XxxApi implements CardioApi`

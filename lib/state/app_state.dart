@@ -1,35 +1,200 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../data/api.dart';
+import '../data/profile_photo.dart';
 import '../data/models.dart';
 
 class AppState extends ChangeNotifier {
-  AppState(this.api);
-  final CardioApi api;
+  AppState(this._auth) {
+    _applySession(_auth?.currentSession);
+    _subscription = _auth?.onAuthStateChange.listen((event) {
+      if (event.event == AuthChangeEvent.passwordRecovery &&
+          event.session != null) {
+        _recoveryUser = event.session!.user.id;
+        recoveryLinkFailed = false;
+      }
+      if (!_submitting) _applySession(_auth.currentSession);
+    }, onError: (Object error) {
+      if (error is AuthException &&
+          (error.code == 'access_denied' ||
+              error.code == 'otp_expired' ||
+              error.statusCode == 'otp_expired' ||
+              error.code == 'bad_code_verifier' ||
+              error.code == 'flow_state_expired' ||
+              error.code == 'flow_state_not_found' ||
+              error.message.contains('Code verifier could not be found'))) {
+        recoveryLinkFailed = true;
+      }
+      if (!_submitting) _applySession(_auth.currentSession);
+    });
+  }
+
+  final GoTrueClient? _auth;
+  StreamSubscription<AuthState>? _subscription;
+  bool _submitting = false;
+  String? _recoveryUser;
+  bool recoveryLinkFailed = false;
+  void dismissLinkError() {
+    recoveryLinkFailed = false;
+    notifyListeners();
+  }
+  bool get recoveringPassword => _recoveryUser != null;
   UserProfile? user;
+  bool photoSaveFailed = false;
   DoctorLink link = const DoctorLink(LinkStatus.none);
+  // Les informations de santé du formulaire restent dans la démo en mémoire.
+  final _patientDetails = <String, UserProfile>{};
+
+  GoTrueClient get _client =>
+      _auth ??
+      (throw Exception('Supabase doit être configuré pour se connecter.'));
+
+  UserProfile? _profile(Session? session) {
+    if (session == null || session.isExpired) return null;
+    final account = session.user;
+    final data = account.userMetadata ?? {};
+    final role = Role.values.where((r) => r.name == data['role']).firstOrNull;
+    if (role == null) return null;
+    final details = _patientDetails[account.id];
+    return UserProfile(
+        id: account.id,
+        role: role,
+        name: data['name'] as String? ?? account.email ?? '',
+        specialty: data['specialty'] as String?,
+        age: details?.age,
+        sex: details?.sex,
+        conditions: details?.conditions ?? const []);
+  }
+
+  void _applySession(Session? session) {
+    if (_recoveryUser != session?.user.id) _recoveryUser = null;
+    final profile = recoveringPassword ? null : _profile(session);
+    if (profile?.id != user?.id) link = const DoctorLink(LinkStatus.none);
+    user = profile;
+    notifyListeners();
+  }
 
   Future<void> signIn(String email, String pass, Role role) async {
-    user = await api.signIn(email, pass, role);
-    if (user!.role == Role.patient) link = await api.myLink();
-    notifyListeners();
+    if (pass.isEmpty) throw Exception('Saisissez votre mot de passe.');
+    if (email.trim().isEmpty)
+      throw Exception('Saisissez votre adresse e-mail.');
+    _submitting = true;
+    try {
+      final result =
+          await _client.signInWithPassword(email: email.trim(), password: pass);
+      if (_profile(result.session)?.role != role) {
+        await _client.signOut(scope: SignOutScope.local);
+        throw Exception('Ce compte ne correspond pas au rôle sélectionné.');
+      }
+      _applySession(result.session);
+    } on AuthException catch (e) {
+      throw _message(e);
+    } finally {
+      _submitting = false;
+    }
   }
 
-  Future<void> register({required String email, required String password, required Role role, required String name,
-      int? age, String? sex, List<String> conditions = const [], String? specialty}) async {
-    user = await api.register(email: email, password: password, role: role, name: name, age: age, sex: sex,
-        conditions: conditions, specialty: specialty);
-    link = role == Role.patient ? await api.myLink() : const DoctorLink(LinkStatus.none);
-    notifyListeners();
+  Future<bool> register(
+      {required String email,
+      required String password,
+      required Role role,
+      required String name,
+      int? age,
+      String? sex,
+      List<String> conditions = const [],
+      Uint8List? photo,
+      String? specialty}) async {
+    _submitting = true;
+    try {
+      final result = await _client.signUp(
+          email: email.trim(),
+          password: password,
+          data: {
+            'name': name,
+            'role': role.name,
+            if (specialty != null) 'specialty': specialty
+          });
+      final id = result.user?.id;
+      photoSaveFailed = false;
+      if (photo != null && id != null) {
+        try {
+          await ProfilePhoto.save(id, photo);
+        } catch (_) {
+          photoSaveFailed = true;
+        }
+      }
+      if (role == Role.patient && id != null) {
+        _patientDetails[id] = UserProfile(
+            id: id,
+            name: name,
+            role: role,
+            age: age,
+            sex: sex,
+            conditions: List.of(conditions));
+      }
+      _applySession(result.session);
+      return user != null;
+    } on AuthException catch (e) {
+      throw _message(e);
+    } finally {
+      _submitting = false;
+    }
   }
 
-  Future<void> refreshLink() async {
-    link = await api.myLink();
+  Exception _message(AuthException e) => Exception(switch (e.code) {
+        'invalid_credentials' => 'E-mail ou mot de passe incorrect.',
+        'email_not_confirmed' =>
+          'Confirmez votre adresse e-mail avant de vous connecter.',
+        'weak_password' => 'Choisissez un mot de passe plus robuste.',
+        'over_email_send_rate_limit' =>
+          'La limite d’envoi d’e-mails du projet est atteinte. Réessayez plus tard.',
+        'over_request_rate_limit' => 'Patientez avant de réessayer.',
+        _ => e.message,
+      });
+
+  Future<void> resetPassword(String email) async {
+    if (email.trim().isEmpty)
+      throw Exception('Saisissez votre adresse e-mail.');
+    try {
+      await _client.resetPasswordForEmail(email.trim(),
+          redirectTo: kIsWeb
+              ? Uri.base.resolve(Uri.base.path).toString()
+              : 'cardiocare://reset-password');
+    } on AuthException catch (e) {
+      throw _message(e);
+    }
+  }
+
+  Future<void> finishPasswordReset(String password) async {
+    if (_recoveryUser == null || _client.currentUser?.id != _recoveryUser) {
+      throw Exception('Ouvrez un nouveau lien de réinitialisation.');
+    }
+    try {
+      await _client.updateUser(UserAttributes(password: password));
+    } on AuthException catch (e) {
+      throw _message(e);
+    }
+  }
+
+  Future<void> refreshLink(CardioApi api) async {
+    final id = user?.id;
+    final updated = await api.myLink();
+    if (id != user?.id) return;
+    link = updated;
     notifyListeners();
   }
 
   Future<void> signOut() async {
-    await api.signOut();
-    user = null;
-    notifyListeners();
+    await _client.signOut(scope: SignOutScope.local);
+    _applySession(null);
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
   }
 }

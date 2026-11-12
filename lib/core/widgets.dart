@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:fl_chart/fl_chart.dart';
+import 'dart:typed_data';
+import '../data/profile_photo.dart';
 import 'package:flutter/material.dart';
 import '../data/models.dart';
 import 'theme.dart';
@@ -157,6 +159,35 @@ class Avatar extends StatelessWidget {
     return CircleAvatar(radius: radius, backgroundColor: c.withOpacity(.15),
         child: Text(initial, style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: radius * .85)));
   }
+}
+
+class ProfileAvatar extends StatefulWidget {
+  const ProfileAvatar(this.accountId, this.name, {super.key, required this.radius, this.color});
+  final String accountId, name;
+  final double radius;
+  final Color? color;
+
+  @override
+  State<ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+class _ProfileAvatarState extends State<ProfileAvatar> {
+  late Future<Uint8List?> photo = ProfilePhoto.read(widget.accountId);
+
+  @override
+  void didUpdateWidget(ProfileAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.accountId != widget.accountId) photo = ProfilePhoto.read(widget.accountId);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+    key: ValueKey(widget.accountId),
+    future: photo,
+    builder: (_, snapshot) => snapshot.hasData
+      ? CircleAvatar(radius: widget.radius, backgroundImage: MemoryImage(snapshot.data!))
+      : Avatar(widget.name, radius: widget.radius, color: widget.color),
+  );
 }
 
 class DisclaimerNote extends StatelessWidget {

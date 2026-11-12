@@ -31,8 +31,8 @@ class AccountInformationScreen extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           Center(
-            child: Avatar(
-              user.name,
+            child: ProfileAvatar(
+              user.id, user.name,
               radius: 42,
               color: C.purple,
             ),

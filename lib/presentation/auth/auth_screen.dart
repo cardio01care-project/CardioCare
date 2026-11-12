@@ -1,9 +1,11 @@
+import 'password_reset_screen.dart';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../../data/profile_photo.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
-import '../../data/api.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 
@@ -15,8 +17,8 @@ class AuthScreen extends StatefulWidget {
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  final _email = TextEditingController(text: 'chayaz@gmail.com');
-  final _pass = TextEditingController(text: 'chayaz');
+  final _email = TextEditingController();
+  final _pass = TextEditingController();
 
   Role _role = Role.patient;
   bool _hide = true;
@@ -145,21 +147,9 @@ class _AuthScreenState extends State<AuthScreen> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () async {
-                        await context
-                            .read<CardioApi>()
-                            .resetPassword(_email.text);
-
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Si le compte existe, un e-mail de réinitialisation a été envoyé.',
-                              ),
-                            ),
-                          );
-                        }
-                      },
+                      onPressed: _loading ? null : () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => PasswordResetScreen(email: _email.text)),
+                      ),
                       child: const Text('Mot de passe oublié ?'),
                     ),
                   ),
@@ -359,10 +349,28 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final List<String> _conditions = [];
 
   bool _consent = false;
+  bool _hidePassword = true;
   bool _disclaimer = false;
   bool _loading = false;
 
   String? _error;
+
+  Uint8List? _photo;
+  bool _choosing = false;
+
+  Future<void> _choosePhoto() async {
+    setState(() => _choosing = true);
+    try {
+      final photo = await ProfilePhoto.choose();
+      if (mounted && photo != null) setState(() => _photo = photo);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Impossible de lire cette photo. Essayez une autre image.'),
+      ));
+    } finally {
+      if (mounted) setState(() => _choosing = false);
+    }
+  }
 
   bool get _doctor => widget.role == Role.doctor;
 
@@ -390,7 +398,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     });
 
     try {
-      await context.read<AppState>().register(
+      final state = context.read<AppState>();
+      final messenger = ScaffoldMessenger.of(context);
+      final connected = await state.register(
+            photo: _photo,
             email: _email.text.trim(),
             password: _pass.text,
             role: widget.role,
@@ -401,7 +412,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
             specialty: _doctor ? _spec.text.trim() : null,
           );
 
+      if (messenger.mounted && state.photoSaveFailed) {
+        messenger.showSnackBar(const SnackBar(content: Text('La photo n’a pas pu être enregistrée sur cet appareil.')));
+      }
       if (mounted) {
+        if (!connected) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Consultez votre messagerie pour confirmer votre adresse, puis connectez-vous.'),
+          ));
+        }
         Navigator.of(context).popUntil(
           (r) => r.isFirst,
         );
@@ -435,13 +454,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             Center(
-              child: CircleAvatar(
-                radius: 34,
-                backgroundColor: accent.withOpacity(.12),
-                child: Icon(
-                  Icons.person_add_alt_1_rounded,
-                  size: 34,
-                  color: accent,
+              child: IconButton(
+                tooltip: _photo == null ? 'Ajouter une photo de profil' : 'Changer la photo de profil',
+                onPressed: _loading || _choosing ? null : _choosePhoto,
+                padding: EdgeInsets.zero,
+                icon: CircleAvatar(
+                  radius: 34,
+                  backgroundColor: accent.withOpacity(.12),
+                  backgroundImage: _photo == null ? null : MemoryImage(_photo!),
+                  child: _photo == null ? Icon(Icons.add_a_photo_outlined, size: 34, color: accent) : null,
                 ),
               ),
             ),
@@ -484,8 +505,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
             // Mot de passe
             TextField(
               controller: _pass,
-              obscureText: true,
+              obscureText: _hidePassword,
               decoration: InputDecoration(
+                suffixIcon: IconButton(
+                  tooltip: _hidePassword
+                      ? 'Afficher le mot de passe'
+                      : 'Masquer le mot de passe',
+                  icon: Icon(_hidePassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined),
+                  onPressed: () => setState(() => _hidePassword = !_hidePassword),
+                ),
                 label: Text.rich(
                   TextSpan(
                     children: [
@@ -738,7 +768,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
             // Bouton Créer mon compte
             FilledButton(
-              onPressed: _loading ? null : _submit,
+              onPressed: _loading || _choosing ? null : _submit,
               child: _loading
                   ? const SizedBox(
                       width: 22,

@@ -5,13 +5,6 @@ abstract class CardioApi {
 
   Stream<void> get changes;
 
-  Future<UserProfile> signIn(String email, String password, Role role);
-  Future<UserProfile> register({required String email, required String password, required Role role,
-      required String name, int? age, String? sex, List<String> conditions, String? specialty});
-  Future<void> signOut();
-  Future<void> resetPassword(String email);
-
-
   Future<DoctorLink> myLink();
 
   Future<DoctorLink> redeemDoctorCode(String code);

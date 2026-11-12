@@ -11,7 +11,8 @@ class MockApi implements CardioApi {
   Stream<void> get changes => _changes.stream;
 
   static const _me = 'P-1024';
-  UserProfile? _user;
+  MockApi(this._user);
+  final UserProfile? _user;
   DoctorLink _link = const DoctorLink(LinkStatus.none);
   final List<SymptomEntry> _symptoms = [];
   int _seq = 100;
@@ -33,31 +34,6 @@ class MockApi implements CardioApi {
     AlertItem(id: 'a3', patientId: 'P-1040', patientName: 'Omar Benali', type: 'bradycardia', severity: Severity.attention, bpm: 45, durationS: 30, at: _ago(330), status: AlertStatus.inProgress),
     AlertItem(id: 'a4', patientId: 'P-1052', patientName: 'Leila Amrani', type: 'tachycardia', severity: Severity.critical, bpm: 122, durationS: 40, at: _ago(1100), status: AlertStatus.handled),
   ];
-
-  @override
-  Future<UserProfile> signIn(String email, String password, Role role) async {
-    await Future.delayed(const Duration(milliseconds: 500));
-    if (email.trim().isEmpty || password.isEmpty) throw Exception('E-mail et mot de passe requis.');
-    if (role == Role.doctor) {
-      return _user = const UserProfile(id: 'D-01', name: 'Dr. Yassine El Amrani', role: Role.doctor, specialty: 'Cardiologie');
-    }
-    _link = const DoctorLink(LinkStatus.accepted, doctorName: 'Dr. Yassine El Amrani', specialty: 'Cardiologie');
-    return _user = const UserProfile(id: _me, name: 'Ali Saadi', role: Role.patient, age: 42, sex: 'Homme', conditions: ['Hypertension', 'Diabète']);
-  }
-
-  @override
-  Future<UserProfile> register({required String email, required String password, required Role role, required String name,
-      int? age, String? sex, List<String> conditions = const [], String? specialty}) async {
-    await Future.delayed(const Duration(milliseconds: 500));
-    if (role == Role.patient) _link = const DoctorLink(LinkStatus.none);
-    return _user = UserProfile(id: role == Role.doctor ? 'D-01' : _me, name: name, role: role, age: age, sex: sex, conditions: conditions, specialty: specialty);
-  }
-
-  @override
-  Future<void> signOut() async => _user = null;
-
-  @override
-  Future<void> resetPassword(String email) async {}
 
   @override
   Future<DoctorLink> myLink() async => _link;
@@ -117,7 +93,7 @@ class MockApi implements CardioApi {
   @override
   Future<List<AlertItem>> alerts({String? patientId, Severity? severity, AlertStatus? status}) async {
     final l = _alerts.where((a) =>
-        (patientId == null || a.patientId == patientId) && (severity == null || a.severity == severity) && (status == null || a.status == status)).toList();
+        (patientId == null || a.patientId == (patientId == _user?.id ? _me : patientId)) && (severity == null || a.severity == severity) && (status == null || a.status == status)).toList();
     l.sort((a, b) => b.at.compareTo(a.at));
     return l;
   }
