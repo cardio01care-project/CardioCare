@@ -7,6 +7,7 @@ import '../../domain/monitor_controller.dart';
 import '../../state/app_state.dart';
 import 'link_doctor_screen.dart';
 import 'notifications_settings_screen.dart';
+import 'security_screen.dart';
 import 'thresholds_info_screen.dart';
 
 class PatientProfileScreen extends StatelessWidget {
@@ -213,7 +214,7 @@ class PatientProfileScreen extends StatelessWidget {
         ),
         _Tile(
           icon: Icons.verified_user_rounded,
-          color: ok ? C.ok : C.muted,
+          color: ok ? const Color(0xFF0D9488) : C.muted,
           title: 'Consentement',
           subtitle: ok
               ? 'Partage des données : Accepté'
@@ -244,6 +245,17 @@ class PatientProfileScreen extends StatelessWidget {
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => const ThresholdsInfoScreen(),
+            ),
+          ),
+        ),
+        _Tile(
+          icon: Icons.lock_outline_rounded,
+          color: C.red,
+          title: 'Sécurité',
+          subtitle: 'Modifier votre mot de passe',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => const PatientSecurityScreen(),
             ),
           ),
         ),

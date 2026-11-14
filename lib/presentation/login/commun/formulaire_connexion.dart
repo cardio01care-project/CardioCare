@@ -123,7 +123,8 @@ class _LoginFormState extends State<LoginForm> {
                     : () => Navigator.of(context).push(
                           MaterialPageRoute(
                               builder: (_) =>
-                                  PasswordResetScreen(email: _email.text)),
+                                  PasswordResetScreen(
+                                      email: _email.text, role: widget.role)),
                         ),
                 child: const Text('Mot de passe oublié ?'),
               ),

@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/theme.dart';
 import '../../../core/widgets.dart';
+import '../../../data/models.dart';
 import '../../../state/app_state.dart';
 import 'nouveau_mot_de_passe.dart';
 
@@ -13,10 +15,20 @@ class PasswordResetScreen extends StatefulWidget {
       {super.key,
       this.email = '',
       this.recovery = false,
-      this.invalidLink = false});
+      this.invalidLink = false,
+      this.role});
   final String email;
   final bool recovery;
   final bool invalidLink;
+
+  /// Rôle (patient ou médecin) qui demande la réinitialisation : sert
+  /// uniquement à choisir la couleur (rouge patient, violet médecin).
+  final Role? role;
+
+  /// Dernier rôle connu. La dernière étape (« Nouveau mot de passe ») est
+  /// recréée par main.dart sans paramètre : on réutilise ce rôle pour garder
+  /// la même couleur du début à la fin.
+  static Role? _dernierRole;
 
   @override
   State<PasswordResetScreen> createState() => _PasswordResetScreenState();
@@ -32,6 +44,12 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
   int _seconds = 0;
   bool _updated = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.role != null) PasswordResetScreen._dernierRole = widget.role;
+  }
 
   @override
   void dispose() {
@@ -57,6 +75,7 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
           _input.clear();
           _confirmation.clear();
           setState(() => _updated = true);
+          PasswordResetScreen._dernierRole = null;
           await state.signOut();
         }
       } else if (_sent && !resend) {
@@ -101,7 +120,11 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
   @override
   Widget build(BuildContext context) {
     final recovery = widget.recovery;
-    return GScaffold(
+    final role = widget.role ??
+        (widget.invalidLink ? null : PasswordResetScreen._dernierRole);
+    return Theme(
+      data: buildTheme(role == Role.doctor ? C.purple : C.red),
+      child: GScaffold(
       title: _updated
           ? 'Mot de passe mis à jour'
           : recovery
@@ -119,7 +142,11 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
                       onPressed: _busy ? null : _retourConnexion,
                       child: const Text('Se reconnecter'),
                     ),
-                    if (_error != null) Text(_error!),
+                    if (_error != null)
+                      Text(_error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              color: C.crit, fontWeight: FontWeight.w600)),
                   ] else if (_sent) ...[
                     VerifyCodeForm(
                       email: _input.text.trim(),
@@ -178,7 +205,7 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
                   ],
                 ]))),
       ]),
-    );
+    ));
   }
 }
 
@@ -222,7 +249,16 @@ class VerifyCodeForm extends StatelessWidget {
               ? null
               : 'Saisissez les 6 chiffres du code.',
         ),
-        if (error != null) Text(error!),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: C.crit, fontWeight: FontWeight.w600),
+            ),
+          ),
         FilledButton(
             onPressed: busy ? null : onVerify,
             child: const Text('Vérifier le code')),

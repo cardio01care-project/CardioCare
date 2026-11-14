@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../data/models.dart';
+import '../login/commun/mot_de_passe_oublie.dart';
 
 class SecurityScreen extends StatefulWidget {
   const SecurityScreen({super.key});
@@ -127,7 +129,19 @@ class _SecurityScreenState extends State<SecurityScreen> {
                       return null;
                     },
                   ),
-                  const SizedBox(height: 22),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              const PasswordResetScreen(role: Role.doctor),
+                        ),
+                      ),
+                      child: const Text('Mot de passe oublié ?'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   const Text(
                     'Nouveau mot de passe',
                     style: TextStyle(
