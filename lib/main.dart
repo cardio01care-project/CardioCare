@@ -6,7 +6,11 @@ import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/theme.dart';
 import 'data/api.dart';
+import 'data/local/local_store.dart';
+import 'data/local/memory_local_store.dart';
+import 'data/local/open_local_store.dart';
 import 'data/mock_api.dart';
+import 'data/repositories/local_first_api.dart';
 import 'data/models.dart';
 import 'domain/monitor_controller.dart';
 import 'presentation/login/connexion.dart';
@@ -29,20 +33,31 @@ Future<void> main() async {
     final supabase = await Supabase.initialize(url: url, publishableKey: key);
     auth = supabase.client.auth;
   }
+  final localStore = await openLocalStore();
   runApp(CardioCareApp(
-      auth: auth, client: auth == null ? null : Supabase.instance.client));
+      auth: auth,
+      client: auth == null ? null : Supabase.instance.client,
+      localStore: localStore));
 }
 
 class CardioCareApp extends StatelessWidget {
-  const CardioCareApp({super.key, this.auth, this.client});
+  const CardioCareApp(
+      {super.key, this.auth, this.client, this.localStore});
   final SupabaseClient? client;
   final GoTrueClient? auth;
+
+  /// Base locale (SQLite). Si elle n'est pas fournie (tests), une base en
+  /// mémoire est utilisée.
+  final LocalStore? localStore;
 
   @override
   Widget build(BuildContext context) => ChangeNotifierProvider(
         create: (_) => AppState(auth),
         child: Provider<SupabaseClient?>.value(
-            value: client, child: const _SessionApp()),
+            value: client,
+            child: Provider<LocalStore>(
+                create: (_) => localStore ?? MemoryLocalStore(),
+                child: const _SessionApp())),
       );
 }
 
@@ -58,7 +73,17 @@ class _SessionApp extends StatelessWidget {
         key: ValueKey(
             (user?.id, state.recoveringPassword, state.recoveryLinkFailed)),
         providers: [
-          Provider<CardioApi>(create: (_) => MockApi(user)),
+          Provider<CardioApi>(
+            create: (c) => LocalFirstApi(
+              inner: MockApi(user),
+              store: c.read<LocalStore>(),
+              ownPatientId: user?.role == Role.patient ? user!.id : null,
+              ownPatientName: user?.name ?? '',
+            )..start(),
+            dispose: (_, api) {
+              if (api is LocalFirstApi) api.dispose();
+            },
+          ),
           ChangeNotifierProvider(
               create: (c) => MonitorController(c.read<CardioApi>())),
         ],

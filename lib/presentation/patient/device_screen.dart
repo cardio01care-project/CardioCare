@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -14,7 +15,8 @@ class DeviceScreen extends StatefulWidget {
 }
 
 class _DeviceScreenState extends State<DeviceScreen> {
-  bool _sim = false, _asked = false, _scanning = false;
+  bool _sim = false, _asked = false, _scanning = false, _allDevices = true;
+  StreamSubscription<List<ScanResult>>? _scanSub;
   Scenario _scenario = Scenario.normal;
   ScanResult? _selected;
   List<ScanResult> _results = [];
@@ -30,15 +32,28 @@ class _DeviceScreenState extends State<DeviceScreen> {
       if (await FlutterBluePlus.adapterState.first != BluetoothAdapterState.on) {
         try { await FlutterBluePlus.turnOn(); } catch (_) {}
       }
-      FlutterBluePlus.scanResults.listen((r) {
-        if (mounted) setState(() => _results = r);
+      await _scanSub?.cancel();
+      _scanSub = FlutterBluePlus.scanResults.listen((r) {
+        // Appareils avec un nom d'abord, puis le signal le plus fort.
+        final list = r.where((e) => e.device.platformName.isNotEmpty || e.advertisementData.serviceUuids.contains(Guid('180D'))).toList()
+          ..sort((a, b) => b.rssi.compareTo(a.rssi));
+        if (mounted) setState(() => _results = list);
       });
-      await FlutterBluePlus.startScan(withServices: [Guid('180D')], timeout: const Duration(seconds: 10));
+      // Beaucoup de montres (ex. BTALK LITE) ont le service Heart Rate (0x180D)
+      // mais ne l'annoncent pas : sans filtre, on les voit quand même.
+      await FlutterBluePlus.startScan(
+          withServices: _allDevices ? const [] : [Guid('180D')], timeout: const Duration(seconds: 12));
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
+  }
+
+  @override
+  void dispose() {
+    _scanSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _connect() async {
@@ -70,6 +85,11 @@ class _DeviceScreenState extends State<DeviceScreen> {
               style: TextStyle(fontSize: 12.5))),
           SectionLabel('Appareils à proximité', trailing: IconButton(onPressed: _scanning ? null : _scan, icon: _scanning
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh_rounded, color: C.blue))),
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero, dense: true, value: _allDevices,
+              onChanged: _scanning ? null : (v) { setState(() => _allDevices = v); _scan(); },
+              title: const Text('Afficher tous les appareils', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              subtitle: const Text('Nécessaire pour les montres qui n\'annoncent pas le service cardiaque', style: TextStyle(fontSize: 11.5))),
           if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_error!, style: const TextStyle(color: C.crit))),
           if (!_asked) OutlinedButton.icon(onPressed: _scan, icon: const Icon(Icons.search_rounded), label: const Text('Autoriser et rechercher')),
           if (_asked && _results.isEmpty && !_scanning && _error == null)
@@ -83,7 +103,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
                 const Icon(Icons.favorite_rounded, color: C.red), const SizedBox(width: 12),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(r.device.platformName.isEmpty ? 'Appareil inconnu' : r.device.platformName, style: const TextStyle(fontWeight: FontWeight.w800)),
-                  Text('BPM (0x180D) • ${r.rssi} dBm', style: const TextStyle(fontSize: 12, color: C.muted)),
+                  Text('${r.advertisementData.serviceUuids.contains(Guid('180D')) ? 'BPM (0x180D)' : 'Appareil BLE'} • ${r.rssi} dBm', style: const TextStyle(fontSize: 12, color: C.muted)),
                 ])),
                 if (_selected?.device.remoteId == r.device.remoteId) const Icon(Icons.check_circle_rounded, color: C.blue),
               ]),

@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../data/api.dart';
+import '../../data/repositories/local_first_api.dart';
 import '../../domain/monitor_controller.dart';
 import '../../state/app_state.dart';
 import 'symptoms_screen.dart';
@@ -14,6 +16,10 @@ class AlertScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = event.draft;
     final doctor = context.read<AppState>().link.doctorName;
+    // Alerte enregistrée sur le téléphone mais pas encore envoyée au serveur.
+    final api = context.read<CardioApi>();
+    final localOnly = event.sent && api is LocalFirstApi && !api.serverConnected;
+    final tone = localOnly ? C.warn : (event.sent ? C.ok : C.crit);
     final detail = switch (d.type) {
       'tachycardia' => 'Tachycardie (> ${d.high} BPM)',
       'bradycardia' => 'Bradycardie (< ${d.low} BPM)',
@@ -44,12 +50,17 @@ class AlertScreen extends StatelessWidget {
         ])),
         const SizedBox(height: 14),
         AppCard(
-          color: (event.sent ? C.ok : C.crit).withOpacity(.08),
-          border: (event.sent ? C.ok : C.crit).withOpacity(.3),
+          color: tone.withOpacity(.08),
+          border: tone.withOpacity(.3),
           child: Row(children: [
-            Icon(event.sent ? Icons.check_circle_rounded : Icons.error_rounded, color: event.sent ? C.ok : C.crit, size: 30),
+            Icon(localOnly ? Icons.cloud_off_rounded : (event.sent ? Icons.check_circle_rounded : Icons.error_rounded), color: tone, size: 30),
             const SizedBox(width: 12),
-            Expanded(child: event.sent
+            Expanded(child: localOnly
+                ? const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Alerte enregistrée sur le téléphone', style: TextStyle(fontWeight: FontWeight.w800)),
+                    Text("Elle sera transmise à votre médecin dès que la connexion sera rétablie. En cas de symptôme grave, appelez les secours.", style: TextStyle(fontSize: 12.5)),
+                  ])
+                : event.sent
                 ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const Text('Votre médecin a été notifié', style: TextStyle(fontWeight: FontWeight.w800)),
                     Text('Une alerte a été envoyée${doctor != null ? ' à $doctor' : ''}.', style: const TextStyle(fontSize: 12.5)),

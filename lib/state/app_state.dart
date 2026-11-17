@@ -54,7 +54,10 @@ class AppState extends ChangeNotifier {
       (throw Exception('Supabase doit être configuré pour se connecter.'));
 
   UserProfile? _profile(Session? session) {
-    if (session == null || session.isExpired) return null;
+    // Une session dont le jeton d'accès a expiré reste valable hors ligne :
+    // Supabase le renouvelle tout seul au retour d'Internet (et si le compte
+    // a été révoqué, l'événement « signedOut » nous déconnecte alors).
+    if (session == null) return null;
     final account = session.user;
     final data = account.userMetadata ?? {};
     final role = Role.values.where((r) => r.name == data['role']).firstOrNull;
@@ -78,6 +81,20 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Vrai si l'erreur vient d'un problème de réseau (pas d'Internet).
+  static bool _isNetworkError(Object e) {
+    if (e is AuthRetryableFetchException) return true;
+    final s = e.toString();
+    return s.contains('SocketException') ||
+        s.contains('ClientException') ||
+        s.contains('Failed host lookup') ||
+        s.contains('TimeoutException');
+  }
+
+  static const _offlineMessage =
+      'Pas de connexion Internet. La première connexion nécessite Internet ; '
+      'ensuite, vous restez connecté même hors ligne.';
+
   Future<void> signIn(String email, String pass, Role role) async {
     if (pass.isEmpty) throw Exception('Saisissez votre mot de passe.');
     if (email.trim().isEmpty)
@@ -92,7 +109,11 @@ class AppState extends ChangeNotifier {
       }
       _applySession(result.session);
     } on AuthException catch (e) {
+      if (_isNetworkError(e)) throw Exception(_offlineMessage);
       throw _message(e);
+    } catch (e) {
+      if (_isNetworkError(e)) throw Exception(_offlineMessage);
+      rethrow;
     } finally {
       _submitting = false;
     }
@@ -139,7 +160,11 @@ class AppState extends ChangeNotifier {
       _applySession(result.session);
       return user != null;
     } on AuthException catch (e) {
+      if (_isNetworkError(e)) throw Exception(_offlineMessage);
       throw _message(e);
+    } catch (e) {
+      if (_isNetworkError(e)) throw Exception(_offlineMessage);
+      rethrow;
     } finally {
       _submitting = false;
     }
@@ -164,7 +189,11 @@ class AppState extends ChangeNotifier {
     try {
       await _client.resetPasswordForEmail(email.trim());
     } on AuthException catch (e) {
+      if (_isNetworkError(e)) throw Exception(_offlineMessage);
       throw _message(e);
+    } catch (e) {
+      if (_isNetworkError(e)) throw Exception(_offlineMessage);
+      rethrow;
     }
   }
 
