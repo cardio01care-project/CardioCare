@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -153,6 +154,16 @@ class _LoginFormState extends State<LoginForm> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: RoleCard(
+                    Icons.headset_mic_outlined,
+                    'Ass. méd.',
+                    widget.role == Role.secretary,
+                    C.teal,
+                    () => widget.onRoleChanged(Role.secretary),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: RoleCard(
                     Icons.medical_services_outlined,
                     'Médecin',
                     widget.role == Role.doctor,
@@ -202,7 +213,31 @@ class _LoginFormState extends State<LoginForm> {
                     ),
             ),
 
-            // Bouton Créer un compte
+            // Aperçu sans compte : visible seulement en développement (debug)
+            if (kDebugMode && widget.role == Role.secretary)
+              Center(
+                child: TextButton.icon(
+                  icon: const Icon(Icons.visibility_outlined),
+                  label: const Text('Aperçu de l’espace (démo, sans compte)'),
+                  onPressed: () =>
+                      context.read<AppState>().enterDemo(Role.secretary),
+                ),
+              ),
+
+            // Bouton Créer un compte (pas pour la secrétaire : son compte est
+            // créé par son médecin)
+            if (widget.role == Role.secretary)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Center(
+                  child: Text(
+                    'Votre compte est créé par votre médecin.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: C.muted),
+                  ),
+                ),
+              )
+            else
             Center(
               child: TextButton(
                 onPressed: () {
@@ -254,6 +289,7 @@ class RoleCard extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(
               vertical: 14,
+              horizontal: 6,
             ),
             child: Column(
               children: [
@@ -262,11 +298,15 @@ class RoleCard extends StatelessWidget {
                   color: selected ? color : C.muted,
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    color: selected ? color : C.ink,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: selected ? color : C.ink,
+                    ),
                   ),
                 ),
               ],

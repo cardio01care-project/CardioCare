@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../data/models.dart';
+
 class C {
   static const red = Color(0xFFE5243B);
   static const purple = Color(0xFF6D3FE0);
+  static const teal = Color(0xFF008F87);
   static const blue = Color(0xFF3D5AFE);
   static const ink = Color(0xFF14172B);
   static const muted = Color(0xFF6B7194);
@@ -13,6 +16,14 @@ class C {
   static const heroA = Color(0xFF0E3B3A);
   static const heroB = Color(0xFF0A2230);
 }
+
+/// Couleur d'accent de chaque espace : patient rouge, médecin violet,
+/// secrétaire turquoise. Sans rôle (déconnecté), l'accent du patient.
+Color accentFor(Role? role) => switch (role) {
+      Role.doctor => C.purple,
+      Role.secretary => C.teal,
+      _ => C.red,
+    };
 
 ThemeData buildTheme(Color accent) {
   final scheme = ColorScheme.fromSeed(seedColor: accent).copyWith(primary: accent, surface: Colors.white);

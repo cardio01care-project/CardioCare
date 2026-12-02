@@ -17,6 +17,7 @@ import 'presentation/login/connexion.dart';
 import 'presentation/login/commun/mot_de_passe_oublie.dart';
 import 'presentation/doctor/doctor_shell.dart';
 import 'presentation/patient/patient_shell.dart';
+import 'presentation/secretary/secretary_shell.dart';
 import 'state/app_state.dart';
 
 Future<void> main() async {
@@ -68,7 +69,6 @@ class _SessionApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final user = state.user;
-    final isDoctor = user?.role == Role.doctor;
     return MultiProvider(
         key: ValueKey(
             (user?.id, state.recoveringPassword, state.recoveryLinkFailed)),
@@ -90,7 +90,7 @@ class _SessionApp extends StatelessWidget {
         child: MaterialApp(
           title: 'CardioCare',
           debugShowCheckedModeBanner: false,
-          theme: buildTheme(isDoctor ? C.purple : C.red),
+          theme: buildTheme(accentFor(user?.role)),
           locale: const Locale('fr', 'FR'),
           supportedLocales: const [Locale('fr', 'FR')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -100,9 +100,11 @@ class _SessionApp extends StatelessWidget {
                   ? const PasswordResetScreen(recovery: true)
                   : user == null
                       ? const LoginScreen()
-                      : isDoctor
-                              ? const DoctorShell()
-                              : const PatientShell(),
+                      : switch (user.role) {
+                          Role.doctor => const DoctorShell(),
+                          Role.secretary => const SecretaryShell(),
+                          Role.patient => const PatientShell(),
+                        },
         ));
   }
 }

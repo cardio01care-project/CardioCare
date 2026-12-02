@@ -29,7 +29,7 @@ void main() {
     expect(find.byType(TextField), findsWidgets);
     expect(find.text('Espace patient'), findsOneWidget);
   });
-  for (final role in Role.values) {
+  for (final role in const [Role.patient, Role.doctor]) {
     test('Inscription avec confirmation puis connexion ${role.name}', () async {
       const email = 'patient@example.test';
       const password = 'Test-password-42';

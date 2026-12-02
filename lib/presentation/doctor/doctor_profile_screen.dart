@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../state/app_state.dart';
+import 'create_secretary_screen.dart';
 import 'link_patient_screen.dart';
 import 'display_preferences_screen.dart';
 import 'security_screen.dart';
@@ -56,7 +57,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
           child: Column(
             children: [
               ListTile(
-                leading: const Icon(Icons.person_outline_rounded),
+                leading: const _Badge(Icons.person_outline_rounded, C.purple),
                 title: const Text('Informations du compte'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
@@ -68,9 +69,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               const Divider(height: 1),
 
               SwitchListTile(
-                secondary: const Icon(
-                  Icons.notifications_none_rounded,
-                ),
+                secondary: const _Badge(Icons.notifications_none_rounded, C.warn),
                 title: const Text('Notifications push'),
                 value: _push,
                 onChanged: (v) => setState(() => _push = v),
@@ -78,9 +77,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               const Divider(height: 1),
 
               ListTile(
-                leading: const Icon(
-                  Icons.person_add_alt_1_rounded,
-                ),
+                leading: const _Badge(Icons.person_add_alt_1_rounded, C.blue),
                 title: const Text('Associer un patient'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
@@ -91,9 +88,22 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               ),
               const Divider(height: 1),
 
+              ListTile(
+                leading: const _Badge(Icons.headset_mic_outlined, C.teal),
+                title: const Text('Ma secrétaire'),
+                subtitle: const Text('Créer un compte assistant médical'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const CreateSecretaryScreen(),
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+
               // Préférences d'affichage
               ListTile(
-                leading: const Icon(Icons.palette_outlined),
+                leading: const _Badge(Icons.palette_outlined, Color(0xFFEC4899)),
                 title: const Text('Préférences d’affichage'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
@@ -105,7 +115,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               const Divider(height: 1),
 
               ListTile(
-                leading: const Icon(Icons.lock_outline_rounded),
+                leading: const _Badge(Icons.lock_outline_rounded, C.ok),
                 title: const Text('Sécurité (mot de passe)'),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
@@ -116,7 +126,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               ),
               // À propos
               ListTile(
-                leading: const Icon(Icons.info_outline_rounded),
+                leading: const _Badge(Icons.info_outline_rounded, C.muted),
                 title: const Text('À propos de CardioCare'),
                 subtitle: const Text(
                   'Projet pédagogique, non dispositif médical',
@@ -151,4 +161,20 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
       ],
     );
   }
+}
+
+/// Icône colorée dans une pastille arrondie teintée.
+class _Badge extends StatelessWidget {
+  const _Badge(this.icon, this.color);
+  final IconData icon;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+            color: color.withOpacity(.12),
+            borderRadius: BorderRadius.circular(12)),
+        child: Icon(icon, color: color, size: 22),
+      );
 }

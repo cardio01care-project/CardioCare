@@ -73,7 +73,20 @@ class AppState extends ChangeNotifier {
         conditions: details?.conditions ?? const []);
   }
 
+  /// Aperçu sans compte (mode debug uniquement) : permet de voir un espace
+  /// pendant le développement, avant que le backend crée de vrais comptes.
+  bool _demo = false;
+  void enterDemo(Role role) {
+    if (!kDebugMode) return;
+    _demo = true;
+    link = const DoctorLink(LinkStatus.none);
+    user = UserProfile(
+        id: 'demo-${role.name}', name: 'Compte démo', role: role);
+    notifyListeners();
+  }
+
   void _applySession(Session? session) {
+    if (_demo) return;
     if (_recoveryUser != session?.user.id) _recoveryUser = null;
     final profile = recoveringPassword ? null : _profile(session);
     if (profile?.id != user?.id) link = const DoctorLink(LinkStatus.none);
@@ -236,6 +249,12 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    if (_demo) {
+      _demo = false;
+      user = null;
+      notifyListeners();
+      return;
+    }
     await _client.signOut(scope: SignOutScope.local);
     _applySession(null);
   }

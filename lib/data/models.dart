@@ -1,4 +1,4 @@
-enum Role { patient, doctor }
+enum Role { patient, doctor, secretary }
 enum Severity { normal, attention, critical }
 enum AlertStatus { sent, seen, inProgress, handled }
 enum LinkStatus { none, pending, accepted }
