@@ -5,7 +5,10 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/analysis_engine.dart';
 import '../api.dart';
+import '../local/local_db.dart';
 import '../local/local_store.dart';
+import '../local/patient_cache.dart';
+import '../sync/sync_service.dart';
 import '../models.dart';
 
 /// Dépôt « local d'abord » (Repository) : c'est lui que l'interface utilise
@@ -26,6 +29,8 @@ class LocalFirstApi implements CardioApi {
   LocalFirstApi({
     required this.inner,
     required this.store,
+    this.db,
+    this.userId,
     this.ownPatientId,
     this.ownPatientName = '',
     this.retention = const Duration(days: 7),
@@ -39,6 +44,13 @@ class LocalFirstApi implements CardioApi {
 
   final CardioApi inner;
   final LocalStore store;
+
+  /// Base complète (cache du médecin, dates de synchronisation). Facultative :
+  /// sans elle, le dépôt fonctionne comme avant.
+  final LocalDb? db;
+
+  /// Compte connecté (patient, médecin ou secrétaire) : clé du cache local.
+  final String? userId;
 
   /// Identifiant du patient connecté (null si le compte est un médecin).
   final String? ownPatientId;
@@ -68,7 +80,33 @@ class LocalFirstApi implements CardioApi {
     unawaited(purgeOld().catchError((Object _) {}));
   }
 
+  SyncService? _sync;
+
+  /// Branche la synchronisation vers le serveur. Les écritures locales la
+  /// déclenchent ; [serverConnected] suit sa disponibilité.
+  void attachSync(SyncService service) {
+    _sync = service;
+  }
+
+  /// Date de la dernière synchronisation réussie (null si jamais).
+  Future<DateTime?> lastSync() async {
+    final s = _sync;
+    if (s != null) return s.lastSync();
+    final d = db, u = userId;
+    if (d == null || u == null) return null;
+    final c = await d.cacheGet(u, SyncService.lastSyncKey);
+    return c == null ? null : DateTime.fromMillisecondsSinceEpoch(c.$2);
+  }
+
+  /// Date à laquelle la liste de patients affichée a été reçue du serveur
+  /// (pour ne pas présenter d'anciennes données comme actuelles).
+  DateTime? patientsCachedAt;
+
+  /// Vrai si la dernière liste de patients vient du cache (hors ligne).
+  bool patientsFromCache = false;
+
   void dispose() {
+    _sync?.dispose();
     _innerSub?.cancel();
     _changes.close();
   }
@@ -106,6 +144,7 @@ class LocalFirstApi implements CardioApi {
       'updated_at': now,
       'sync_status': SyncStatus.pending.name,
     });
+    _sync?.trigger();
   }
 
   @override
@@ -136,6 +175,7 @@ class LocalFirstApi implements CardioApi {
       'sync_status': SyncStatus.pending.name,
     });
     _changes.add(null);
+    _sync?.trigger();
   }
 
   @override
@@ -158,6 +198,7 @@ class LocalFirstApi implements CardioApi {
       'sync_status': SyncStatus.pending.name,
     });
     _changes.add(null);
+    _sync?.trigger();
   }
 
   // ----------------------------------------------------------------- lecture
@@ -262,10 +303,40 @@ class LocalFirstApi implements CardioApi {
   Future<Thresholds> myThresholds() => inner.myThresholds();
 
   @override
-  Future<DashboardStats> dashboard() => inner.dashboard();
+  Future<DashboardStats> dashboard() async {
+    final stats = await inner.dashboard();
+    patientsFromCache = false;
+    patientsCachedAt = _clock();
+    return stats;
+  }
 
   @override
-  Future<List<Patient>> patients() => inner.patients();
+  Future<List<Patient>> patients() async {
+    final d = db, u = userId;
+    try {
+      final list = await inner.patients();
+      patientsFromCache = false;
+      patientsCachedAt = _clock();
+      if (d != null && u != null) {
+        try {
+          await d.cachePut(
+              u, 'patients', encodePatients(list), _ms(_clock()));
+        } catch (_) {}
+      }
+      return list;
+    } catch (_) {
+      // Hors ligne : dernière liste connue pour ce compte, datée.
+      if (d != null && u != null) {
+        final c = await d.cacheGet(u, 'patients');
+        if (c != null) {
+          patientsFromCache = true;
+          patientsCachedAt = DateTime.fromMillisecondsSinceEpoch(c.$2);
+          return decodePatients(c.$1);
+        }
+      }
+      rethrow;
+    }
+  }
 
   @override
   Future<Patient> patient(String id) => inner.patient(id);

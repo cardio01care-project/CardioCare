@@ -109,17 +109,53 @@ CREATE TABLE symptoms (
     );
   }
 
-  @override
-  Future<List<Map<String, Object?>>> unsynced(LocalTable table,
-      {int limit = 200}) {
-    return _db.query(
-      table.sqlName,
-      where: 'sync_status != ?',
-      whereArgs: <Object?>[SyncStatus.synced.name],
-      orderBy: 'created_at ASC',
-      limit: limit,
+ 
+@override
+Future<List<Map<String, Object?>>> unsynced(
+  LocalTable table, {
+  int limit = 200,
+  String? patientId,
+}) {
+  return _db.query(
+    table.sqlName,
+    where: patientId == null
+        ? 'sync_status != ?'
+        : 'sync_status != ? AND patient_id = ?',
+    whereArgs: patientId == null
+        ? <Object?>[SyncStatus.synced.name]
+        : <Object?>[SyncStatus.synced.name, patientId],
+    orderBy: 'created_at ASC',
+    limit: limit,
+  );
+}
+
+
+@override
+Future<void> markStatus(
+  LocalTable table,
+  Iterable<String> ids,
+  SyncStatus status,
+) async {
+  final list = ids.toList();
+
+  if (list.isEmpty) return;
+
+  // Traiter les identifiants par lots pour respecter
+  // la limite des paramètres SQLite.
+  for (var i = 0; i < list.length; i += 400) {
+    final end = i + 400 > list.length ? list.length : i + 400;
+    final chunk = list.sublist(i, end);
+    final marks = List.filled(chunk.length, '?').join(',');
+
+    await _db.rawUpdate(
+      'UPDATE ${table.sqlName} '
+      'SET sync_status = ? WHERE id IN ($marks)',
+      <Object?>[status.name, ...chunk],
     );
   }
+}
+
+
 
   @override
   Future<void> markSynced(LocalTable table, Iterable<String> ids) async {

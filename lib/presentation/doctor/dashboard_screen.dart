@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/api.dart';
+import '../../data/repositories/local_first_api.dart';
 import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../alert_tile.dart';
@@ -48,11 +49,31 @@ class DashboardScreen extends StatelessWidget {
             Expanded(child: _Quick(Icons.bar_chart_rounded, 'Rapports', 'Statistiques', () => onNavigate(3))),
           ]),
           const SizedBox(height: 14),
+          if (api is LocalFirstApi && api.patientsCachedAt != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                api.patientsFromCache
+                    ? 'Hors ligne : données de ${_when(api.patientsCachedAt!)}'
+                    : 'Dernière synchronisation : ${_when(api.patientsCachedAt!)}',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: api.patientsFromCache ? C.warn : C.muted),
+              ),
+            ),
           const DisclaimerNote(compact: true),
         ]);
       },
     );
   }
+}
+
+String _when(DateTime d) {
+  final diff = DateTime.now().difference(d);
+  if (diff.inMinutes < 1) return 'à l’instant';
+  if (diff.inMinutes < 60) return 'il y a ${diff.inMinutes} min';
+  if (diff.inHours < 24) return 'il y a ${diff.inHours} h';
+  return 'il y a ${diff.inDays} j';
 }
 
 class _Stat extends StatelessWidget {

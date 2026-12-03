@@ -2,8 +2,9 @@
 ///
 /// - [pending] : créée sur le téléphone, pas encore confirmée par le serveur.
 /// - [synced]  : confirmée par le serveur (la copie locale sert de cache).
+/// - [syncing] : envoi en cours (remise à [pending] si l'appli est interrompue).
 /// - [failed]  : un envoi a échoué ; elle sera réessayée (jamais supprimée).
-enum SyncStatus { pending, synced, failed }
+enum SyncStatus { pending, syncing, synced, failed }
 
 /// Tables locales.
 ///
@@ -43,10 +44,16 @@ abstract class LocalStore {
     required DateTime to,
   });
 
-  /// Lignes pas encore confirmées par le serveur (`pending` ou `failed`),
-  /// les plus anciennes d'abord.
+  /// Lignes pas encore confirmées par le serveur (`pending`, `syncing` ou
+  /// `failed`), les plus anciennes d'abord. Avec [patientId], seulement celles
+  /// de ce compte (isolation des comptes : on n'envoie jamais les lignes d'un
+  /// autre utilisateur).
   Future<List<Map<String, Object?>>> unsynced(LocalTable table,
-      {int limit = 200});
+      {int limit = 200, String? patientId});
+
+  /// Change le statut de synchronisation de ces lignes.
+  Future<void> markStatus(
+      LocalTable table, Iterable<String> ids, SyncStatus status);
 
   /// Marque ces lignes comme confirmées par le serveur.
   Future<void> markSynced(LocalTable table, Iterable<String> ids);

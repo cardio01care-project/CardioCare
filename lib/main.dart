@@ -6,7 +6,11 @@ import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/theme.dart';
 import 'data/api.dart';
+import 'data/auth/secure_local_storage.dart';
+import 'data/local/local_db.dart';
 import 'data/local/local_store.dart';
+import 'data/sync/supabase_remote_sync.dart';
+import 'data/sync/sync_service.dart';
 import 'data/local/memory_local_store.dart';
 import 'data/local/open_local_store.dart';
 import 'data/mock_api.dart';
@@ -31,7 +35,11 @@ Future<void> main() async {
       defaultValue: 'sb_publishable_BoCB_TSGDCx__5oeHsjHdw_OAwL3mQz');
   GoTrueClient? auth;
   if (url.isNotEmpty && key.isNotEmpty) {
-    final supabase = await Supabase.initialize(url: url, publishableKey: key);
+    // Session stockée dans le coffre sécurisé (Keystore / Keychain), pas en clair.
+    final supabase = await Supabase.initialize(
+        url: url,
+        publishableKey: key,
+        authOptions: FlutterAuthClientOptions(localStorage: SecureLocalStorage()));
     auth = supabase.client.auth;
   }
   final localStore = await openLocalStore();
@@ -49,17 +57,19 @@ class CardioCareApp extends StatelessWidget {
 
   /// Base locale (SQLite). Si elle n'est pas fournie (tests), une base en
   /// mémoire est utilisée.
-  final LocalStore? localStore;
+  final LocalDb? localStore;
 
   @override
   Widget build(BuildContext context) => ChangeNotifierProvider(
         create: (_) => AppState(auth),
         child: Provider<SupabaseClient?>.value(
             value: client,
-            child: Provider<LocalStore>(
+            child: Provider<LocalDb>(
                 create: (_) => localStore ?? MemoryLocalStore(),
-                child: const _SessionApp())),
-      );
+                child: ProxyProvider<LocalDb, LocalStore>(
+                    update: (_, db, __) => db,
+                    child: const _SessionApp()))));
+      
 }
 
 class _SessionApp extends StatelessWidget {
@@ -74,12 +84,31 @@ class _SessionApp extends StatelessWidget {
             (user?.id, state.recoveringPassword, state.recoveryLinkFailed)),
         providers: [
           Provider<CardioApi>(
-            create: (c) => LocalFirstApi(
-              inner: MockApi(user),
-              store: c.read<LocalStore>(),
-              ownPatientId: user?.role == Role.patient ? user!.id : null,
-              ownPatientName: user?.name ?? '',
-            )..start(),
+            create: (c) {
+              final db = c.read<LocalDb>();
+              final api = LocalFirstApi(
+                inner: MockApi(user),
+                store: db,
+                db: db,
+                userId: user?.id,
+                ownPatientId: user?.role == Role.patient ? user!.id : null,
+                ownPatientName: user?.name ?? '',
+              )..start();
+              // Synchronisation vers Supabase : seulement pour un vrai compte
+              // connecté (pas l'aperçu sans compte).
+              final client = c.read<SupabaseClient?>();
+              if (client != null &&
+                  user != null &&
+                  !user.id.startsWith('demo-')) {
+                api.attachSync(SyncService(
+                  db: db,
+                  remote: SupabaseRemoteSync(client),
+                  userId: user.id,
+                  onAvailabilityChanged: (v) => api.serverConnected = v,
+                )..start());
+              }
+              return api;
+            },
             dispose: (_, api) {
               if (api is LocalFirstApi) api.dispose();
             },

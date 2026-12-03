@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../../data/local/local_db.dart';
 import '../../data/models.dart';
 import '../../data/secretary_store.dart';
 import '../../state/app_state.dart';
@@ -28,7 +30,11 @@ class SecretaryShellState extends State<SecretaryShell> {
 
   @override
   Widget build(BuildContext context) => ChangeNotifierProvider(
-        create: (_) => SecretaryStore(),
+        create: (c) => SecretaryStore(
+          db: c.read<LocalDb>(),
+          userId: c.read<AppState>().user!.id,
+          seedDemo: kDebugMode,
+        )..load(),
         child: _scaffold(),
       );
 

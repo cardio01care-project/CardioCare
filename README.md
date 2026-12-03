@@ -64,3 +64,20 @@ lib/presentation/  auth/, patient/, doctor/
 ## Non inclus (à faire ensuite)
 Collecte en arrière-plan (flutter_foreground_task), export PDF réel, position GPS (consentement séparé),
 notes médecin sur alerte, stockage local hors-ligne des mesures, notifications push.
+
+## Base locale (Floor + SQLite) et synchronisation
+
+- `lib/data/local/floor/` : entités, DAO et base Floor (`app_database.dart`).
+  Le fichier généré `app_database.g.dart` est produit par
+  `dart run build_runner build` et doit être **commité**.
+- Version 1 (sqflite d'origine) : `measurements`, `alerts`, `symptoms`.
+  Version 2 (migration 1 → 2, sans perte) : `sec_patients`, `sec_requests`,
+  `sec_alerts`, `sync_queue`, `cache_entries`.
+- `lib/data/sync/` : `SyncService` envoie les lignes `pending`/`failed` du compte
+  connecté ; une ligne n'est `synced` qu'après confirmation du serveur ; jamais
+  de suppression avant confirmation ; renvoi idempotent (UUID du téléphone).
+- Le serveur doit fournir les tables de `supabase/migrations/202612030001_sync_tables.sql`.
+  Tant qu'elles n'existent pas, tout reste `pending` sur le téléphone.
+- La session Supabase est stockée dans `flutter_secure_storage`.
+- Mots de passe : jamais stockés dans SQLite.
+- Chiffrement SQLite (SQLCipher) : non activé, compatibilité avec Floor à valider.
