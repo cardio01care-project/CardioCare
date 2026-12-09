@@ -163,6 +163,13 @@ abstract class SyncOpDao {
 
   @Query('SELECT COUNT(*) FROM sync_queue WHERE user_id = :userId')
   Future<int?> count(String userId);
+
+  /// Toutes les opérations d'un genre donné, encore en file (pas encore
+  /// confirmées par le serveur). Sert à superposer les modifications locales
+  /// pas encore synchronisées sur une liste relue depuis le serveur/cache.
+  @Query(
+      'SELECT * FROM sync_queue WHERE user_id = :userId AND kind = :kind ORDER BY created_at ASC')
+  Future<List<SyncOpEntity>> allOfKind(String userId, String kind);
 }
 
 @dao

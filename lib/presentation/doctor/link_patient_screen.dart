@@ -26,6 +26,12 @@ class _LinkPatientScreenState extends State<LinkPatientScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${p.name} a été associé.')));
       Navigator.pop(context);
+    } on PendingSyncException catch (e) {
+      // Pas une erreur : le code a été enregistré et sera traité dès le
+      // retour de la connexion (voir LocalFirstApi.acceptPatientCode).
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      Navigator.pop(context);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {

@@ -162,6 +162,19 @@ class MemoryLocalStore implements LocalDb {
   Future<int> queueCount(String userId) async =>
       _queue.values.where((r) => r['user_id'] == userId).length;
 
+  @override
+  Future<List<Map<String, Object?>>> queueAllOfKind(
+      String userId, String kind) async {
+    final out = <Map<String, Object?>>[
+      for (final r in _queue.values)
+        if (r['user_id'] == userId && r['kind'] == kind)
+          Map<String, Object?>.of(r),
+    ];
+    out.sort((a, b) =>
+        (a['created_at'] as int).compareTo(b['created_at'] as int));
+    return out;
+  }
+
   // ------------------------------------------------------------------ cache
 
   @override

@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/analysis_engine.dart';
 import '../api.dart';
+import '../local/alert_cache.dart';
 import '../local/local_db.dart';
 import '../local/local_store.dart';
 import '../local/patient_cache.dart';
@@ -127,6 +128,78 @@ class LocalFirstApi implements CardioApi {
   static DateTime _dt(Object? ms) =>
       DateTime.fromMillisecondsSinceEpoch(ms as int);
 
+  /// Vrai si l'erreur vient d'un problème de réseau (pas d'Internet), comme
+  /// dans `AppState` : sert à décider si une action médecin doit être mise en
+  /// file plutôt que simplement échouer.
+  static bool _isNetworkError(Object e) {
+    final s = e.toString();
+    return s.contains('SocketException') ||
+        s.contains('ClientException') ||
+        s.contains('Failed host lookup') ||
+        s.contains('TimeoutException');
+  }
+
+  /// Ajoute une opération à la file de synchronisation (`sync_queue`) pour le
+  /// compte connecté. Ne contient jamais de mot de passe.
+  Future<void> _enqueueDoctorOp(String kind, Map<String, Object?> payload) {
+    final d = db, u = userId;
+    if (d == null || u == null) return Future<void>.value();
+    return d.queuePut({
+      'id': _uuid.v4(),
+      'user_id': u,
+      'kind': kind,
+      'payload': jsonEncode(payload),
+      'attempts': 0,
+      'last_error': null,
+      'next_retry_at': 0,
+      'created_at': _ms(_clock()),
+    });
+  }
+
+  /// Superpose, sur [list], les modifications d'alertes et de seuils que le
+  /// médecin a faites hors ligne et qui ne sont pas encore confirmées par le
+  /// serveur (toujours dans `sync_queue` : voir `updateAlert`/`setThresholds`).
+  /// Idempotent : rejouer la même valeur une fois le serveur à jour ne change
+  /// rien.
+  Future<List<AlertItem>> _applyPendingAlertEdits(
+      LocalDb d, String u, List<AlertItem> list) async {
+    final ops = await d.queueAllOfKind(u, 'doctor.alert.update');
+    if (ops.isEmpty) return list;
+    final byId = {for (final a in list) a.id: a};
+    for (final op in ops) {
+      final p = jsonDecode(op['payload'] as String) as Map;
+      final id = p['id'] as String?;
+      final a = id == null ? null : byId[id];
+      if (a == null) continue;
+      byId[id!] = a.copyWith(
+        status: p['status'] == null
+            ? null
+            : AlertStatus.values.asNameMap()[p['status']],
+        note: p['note'] as String?,
+      );
+    }
+    return [for (final a in list) byId[a.id] ?? a];
+  }
+
+  Future<List<Patient>> _applyPendingThresholds(
+      LocalDb d, String u, List<Patient> list) async {
+    final ops = await d.queueAllOfKind(u, 'doctor.thresholds.set');
+    if (ops.isEmpty) return list;
+    final byId = {for (final p in list) p.id: p};
+    for (final op in ops) {
+      final p = jsonDecode(op['payload'] as String) as Map;
+      final id = p['patientId'] as String?;
+      final patient = id == null ? null : byId[id];
+      if (patient == null) continue;
+      byId[id!] = patient.copyWith(
+          thresholds: Thresholds(
+              low: p['low'] as int,
+              high: p['high'] as int,
+              minDurationS: p['minDurationS'] as int));
+    }
+    return [for (final p in list) byId[p.id] ?? p];
+  }
+
   // ---------------------------------------------------------------- écriture
 
   @override
@@ -219,8 +292,33 @@ class LocalFirstApi implements CardioApi {
   Future<List<AlertItem>> alerts(
       {String? patientId, Severity? severity, AlertStatus? status}) async {
     if (!_isMine(patientId)) {
-      return inner.alerts(
-          patientId: patientId, severity: severity, status: status);
+      // Médecin : lu depuis le serveur, avec repli sur le dernier cache connu
+      // hors ligne, et superposition des modifications pas encore confirmées
+      // (voir `updateAlert`).
+      final d = db, u = userId;
+      List<AlertItem> list;
+      try {
+        list = await inner.alerts(
+            patientId: patientId, severity: severity, status: status);
+        if (d != null && u != null) {
+          try {
+            await d.cachePut(u, 'alerts', encodeAlerts(list), _ms(_clock()));
+          } catch (_) {}
+        }
+      } catch (e) {
+        if (d == null || u == null) rethrow;
+        final c = await d.cacheGet(u, 'alerts');
+        if (c == null) rethrow;
+        list = decodeAlerts(c.$1)
+            .where((a) =>
+                (severity == null || a.severity == severity) &&
+                (status == null || a.status == status))
+            .toList();
+      }
+      if (d != null && u != null) {
+        list = await _applyPendingAlertEdits(d, u, list);
+      }
+      return list;
     }
     final rows = await store.between(LocalTable.alerts,
         patientId: ownPatientId!,
@@ -313,8 +411,9 @@ class LocalFirstApi implements CardioApi {
   @override
   Future<List<Patient>> patients() async {
     final d = db, u = userId;
+    List<Patient> list;
     try {
-      final list = await inner.patients();
+      list = await inner.patients();
       patientsFromCache = false;
       patientsCachedAt = _clock();
       if (d != null && u != null) {
@@ -323,33 +422,89 @@ class LocalFirstApi implements CardioApi {
               u, 'patients', encodePatients(list), _ms(_clock()));
         } catch (_) {}
       }
-      return list;
     } catch (_) {
       // Hors ligne : dernière liste connue pour ce compte, datée.
-      if (d != null && u != null) {
-        final c = await d.cacheGet(u, 'patients');
-        if (c != null) {
-          patientsFromCache = true;
-          patientsCachedAt = DateTime.fromMillisecondsSinceEpoch(c.$2);
-          return decodePatients(c.$1);
-        }
-      }
-      rethrow;
+      if (d == null || u == null) rethrow;
+      final c = await d.cacheGet(u, 'patients');
+      if (c == null) rethrow;
+      patientsFromCache = true;
+      patientsCachedAt = DateTime.fromMillisecondsSinceEpoch(c.$2);
+      list = decodePatients(c.$1);
     }
+    if (d != null && u != null) {
+      list = await _applyPendingThresholds(d, u, list);
+    }
+    return list;
   }
 
   @override
   Future<Patient> patient(String id) => inner.patient(id);
 
+  /// Association d'un patient par code d'invitation. Contrairement aux autres
+  /// actions du médecin, le code doit être validé par le serveur (impossible
+  /// de deviner hors ligne le patient réel qui correspond au code) : l'appel
+  /// est donc tenté en ligne d'abord. S'il échoue pour une raison réseau (pas
+  /// pour un code invalide), il est mis en file pour être rejoué
+  /// automatiquement, et [PendingSyncException] est levée pour que l'écran
+  /// l'affiche comme une confirmation, pas une erreur.
   @override
-  Future<Patient> acceptPatientCode(String code) =>
-      inner.acceptPatientCode(code);
+  Future<Patient> acceptPatientCode(String code) async {
+    try {
+      final p = await inner.acceptPatientCode(code);
+      final d = db, u = userId;
+      if (d != null && u != null) {
+        final c = await d.cacheGet(u, 'patients');
+        if (c != null) {
+          final list = decodePatients(c.$1);
+          if (!list.any((x) => x.id == p.id)) {
+            await d.cachePut(
+                u, 'patients', encodePatients([...list, p]), c.$2);
+          }
+        }
+      }
+      return p;
+    } catch (e) {
+      if (!_isNetworkError(e)) rethrow;
+      await _enqueueDoctorOp('doctor.patient.accept', {'code': code});
+      _sync?.trigger();
+      throw const PendingSyncException(
+          "Pas de connexion : le code a été enregistré et sera traité "
+          'automatiquement dès que vous serez de nouveau en ligne.');
+    }
+  }
 
+  /// Toujours écrit en file d'abord (optimiste) : le médecin voit le
+  /// changement tout de suite, avec ou sans Internet. `alerts()`/`patients()`
+  /// superposent cette file sur toute lecture tant qu'elle n'est pas
+  /// confirmée par le serveur (`_applyPendingThresholds`/`_applyPendingAlertEdits`),
+  /// donc aucune autre écriture locale n'est nécessaire ici.
   @override
-  Future<void> setThresholds(String patientId, Thresholds t) =>
-      inner.setThresholds(patientId, t);
+  Future<void> setThresholds(String patientId, Thresholds t) async {
+    if (db == null || userId == null) {
+      return inner.setThresholds(patientId, t);
+    }
+    await _enqueueDoctorOp('doctor.thresholds.set', {
+      'patientId': patientId,
+      'low': t.low,
+      'high': t.high,
+      'minDurationS': t.minDurationS,
+    });
+    _changes.add(null);
+    _sync?.trigger();
+  }
 
+  /// Toujours écrit en file d'abord (optimiste) : voir [setThresholds].
   @override
-  Future<void> updateAlert(String id, {AlertStatus? status, String? note}) =>
-      inner.updateAlert(id, status: status, note: note);
+  Future<void> updateAlert(String id, {AlertStatus? status, String? note}) async {
+    if (db == null || userId == null) {
+      return inner.updateAlert(id, status: status, note: note);
+    }
+    await _enqueueDoctorOp('doctor.alert.update', {
+      'id': id,
+      if (status != null) 'status': status.name,
+      if (note != null) 'note': note,
+    });
+    _changes.add(null);
+    _sync?.trigger();
+  }
 }

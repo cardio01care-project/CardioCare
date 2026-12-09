@@ -81,3 +81,25 @@ notes médecin sur alerte, stockage local hors-ligne des mesures, notifications 
 - La session Supabase est stockée dans `flutter_secure_storage`.
 - Mots de passe : jamais stockés dans SQLite.
 - Chiffrement SQLite (SQLCipher) : non activé, compatibilité avec Floor à valider.
+
+### Actions du médecin (hors ligne)
+
+`setThresholds` et `updateAlert` écrivent toujours d'abord dans `sync_queue`
+(genres `doctor.thresholds.set`, `doctor.alert.update`), avec ou sans Internet :
+le médecin voit le changement tout de suite. `patients()`/`alerts()`
+superposent ensuite, à chaque lecture, les opérations pas encore confirmées
+sur la liste relue du serveur (ou du cache hors ligne) — voir
+`LocalFirstApi._applyPendingThresholds`/`_applyPendingAlertEdits`. Idempotent :
+rejouer la même valeur une fois le serveur à jour ne change rien.
+
+`acceptPatientCode` reste différent : le code doit être validé par le serveur
+(impossible de deviner hors ligne le patient réel). L'appel est tenté en
+ligne d'abord ; s'il échoue pour une raison réseau, il est mis en file
+(`doctor.patient.accept`) et `PendingSyncException` est levée pour que
+l'écran l'affiche comme une confirmation (« sera traité au retour de la
+connexion »), pas comme une erreur.
+
+Comme pour la secrétaire, ces trois genres d'opérations n'ont pas encore de
+gestionnaire (`SyncService.handlers`) : elles restent en file tant qu'aucun
+endpoint serveur ne les traite — voir le cahier des charges envoyé au
+développeur backend.

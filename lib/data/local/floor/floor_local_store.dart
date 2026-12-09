@@ -252,6 +252,13 @@ class FloorLocalStore implements LocalDb {
   Future<int> queueCount(String userId) async =>
       await _db.syncOpDao.count(userId) ?? 0;
 
+  @override
+  Future<List<Map<String, Object?>>> queueAllOfKind(
+      String userId, String kind) async {
+    final r = await _db.syncOpDao.allOfKind(userId, kind);
+    return [for (final e in r) e.toMap()];
+  }
+
   // ------------------------------------------------------------------ cache
 
   @override

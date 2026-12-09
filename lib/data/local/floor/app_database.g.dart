@@ -770,6 +770,17 @@ class _$SyncOpDao extends SyncOpDao {
   }
 
   @override
+  Future<List<SyncOpEntity>> allOfKind(
+    String userId,
+    String kind,
+  ) async {
+    return _queryAdapter.queryList(
+        'SELECT * FROM sync_queue WHERE user_id = ?1 AND kind = ?2 ORDER BY created_at ASC',
+        mapper: (Map<String, Object?> row) => SyncOpEntity(row['id'] as String, row['user_id'] as String, row['kind'] as String, row['payload'] as String, row['attempts'] as int, row['last_error'] as String?, row['next_retry_at'] as int, row['created_at'] as int),
+        arguments: [userId, kind]);
+  }
+
+  @override
   Future<void> put(SyncOpEntity row) async {
     await _syncOpEntityInsertionAdapter.insert(row, OnConflictStrategy.replace);
   }

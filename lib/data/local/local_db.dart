@@ -41,6 +41,13 @@ abstract class LocalDb implements LocalStore {
 
   Future<int> queueCount(String userId);
 
+  /// Toutes les opérations d'un genre (`kind`) encore en file pour ce compte,
+  /// confirmées ou non. Sert à superposer une modification locale pas encore
+  /// synchronisée sur une liste relue depuis le serveur ou le cache (ex. :
+  /// statut d'alerte changé par le médecin pendant une coupure réseau).
+  Future<List<Map<String, Object?>>> queueAllOfKind(
+      String userId, String kind);
+
   // --------------------------------------------------------------- cache
   Future<void> cachePut(String userId, String key, String json, int atMs);
 

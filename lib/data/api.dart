@@ -1,6 +1,17 @@
 import '../domain/analysis_engine.dart';
 import 'models.dart';
 
+/// Levée quand une action ne peut pas être confirmée tout de suite par le
+/// serveur (pas de connexion) mais a été enregistrée pour être rejouée
+/// automatiquement au retour d'Internet. Ce n'est pas un échec : l'appelant
+/// doit afficher [message], pas une erreur.
+class PendingSyncException implements Exception {
+  const PendingSyncException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 abstract class CardioApi {
 
   Stream<void> get changes;
