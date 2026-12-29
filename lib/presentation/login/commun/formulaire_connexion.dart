@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show kDebugMode;
+import '../patient/activation_patient.dart';
+import '../patient/patient_account_activation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -6,6 +7,8 @@ import '../../../core/theme.dart';
 import '../../../core/widgets.dart';
 import '../../../data/models.dart';
 import '../../../state/app_state.dart';
+
+import '../secretaire/activation_secretaire.dart';
 import 'inscription.dart';
 import 'mot_de_passe_oublie.dart';
 
@@ -48,6 +51,17 @@ class _LoginFormState extends State<LoginForm> {
       if (mounted) {
         setState(() => _loading = false);
       }
+    }
+  }
+
+  @override
+  void didUpdateWidget(LoginForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.role != widget.role) {
+      _email.clear();
+      _pass.clear();
+      _error = null;
+      _hide = true;
     }
   }
 
@@ -123,9 +137,8 @@ class _LoginFormState extends State<LoginForm> {
                     ? null
                     : () => Navigator.of(context).push(
                           MaterialPageRoute(
-                              builder: (_) =>
-                                  PasswordResetScreen(
-                                      email: _email.text, role: widget.role)),
+                              builder: (_) => PasswordResetScreen(
+                                  email: _email.text, role: widget.role)),
                         ),
                 child: const Text('Mot de passe oublié ?'),
               ),
@@ -213,14 +226,20 @@ class _LoginFormState extends State<LoginForm> {
                     ),
             ),
 
-            // Aperçu sans compte : visible seulement en développement (debug)
-            if (kDebugMode && widget.role == Role.secretary)
+            if (widget.role == Role.secretary && secretaryActivationEnabled)
               Center(
                 child: TextButton.icon(
-                  icon: const Icon(Icons.visibility_outlined),
-                  label: const Text('Aperçu de l’espace (démo, sans compte)'),
-                  onPressed: () =>
-                      context.read<AppState>().enterDemo(Role.secretary),
+                  icon: const Icon(Icons.lock_open_rounded),
+                  label: const Text('Activer mon compte'),
+                  onPressed: _loading
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => SecretaryActivationScreen(
+                                email: _email.text.trim(),
+                              ),
+                            ),
+                          ),
                 ),
               ),
 
@@ -237,21 +256,35 @@ class _LoginFormState extends State<LoginForm> {
                   ),
                 ),
               )
-            else
-            Center(
-              child: TextButton(
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => RegisterScreen(
-                        role: widget.role,
-                      ),
-                    ),
-                  );
-                },
-                child: const Text('Créer un compte'),
+            else if (widget.role == Role.doctor)
+              Center(
+                child: TextButton.icon(
+                  icon: const Icon(Icons.person_add_outlined),
+                  label: const Text('Créer mon compte'),
+                  onPressed: _loading
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const RegisterScreen(role: Role.doctor),
+                            ),
+                          ),
+                ),
+              )
+            else if (widget.role == Role.patient && patientActivationEnabled)
+              Center(
+                child: TextButton.icon(
+                  icon: const Icon(Icons.lock_open_rounded),
+                  label: const Text('Activer mon compte'),
+                  onPressed: _loading
+                      ? null
+                      : () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const PatientAccountActivationScreen(),
+                            ),
+                          ),
+                ),
               ),
-            ),
           ],
         ),
       );
@@ -305,7 +338,7 @@ class RoleCard extends StatelessWidget {
                     maxLines: 1,
                     style: TextStyle(
                       fontWeight: FontWeight.w800,
-                      color: selected ? color : C.ink,
+                      color: selected ? color : Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ),

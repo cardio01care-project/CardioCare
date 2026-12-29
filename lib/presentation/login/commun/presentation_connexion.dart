@@ -16,7 +16,7 @@ class LoginLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Theme(
-      data: buildTheme(accent),
+      data: buildTheme(accent, brightness: Theme.of(context).brightness),
       child: GScaffold(
         body: ListView(
           padding: const EdgeInsets.all(20),

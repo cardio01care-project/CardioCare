@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/heart_rate_source.dart';
@@ -10,7 +11,6 @@ import '../../domain/monitor_controller.dart';
 import '../../state/app_state.dart';
 import 'alert_screen.dart';
 import 'device_screen.dart';
-import 'link_doctor_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -31,6 +31,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onEvent(AlertEvent e) {
+    // Keep the last measurement and automatic recovery visible on this screen.
+    if (e.draft.type == 'signal_lost') return;
     if (_open || !mounted) return;
     _open = true;
     Navigator.of(context)
@@ -50,7 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (c) => AlertDialog(
               title: const Text('Envoyer un SOS ?'),
               content: const Text(
-                  'Une alerte critique sera envoyée immédiatement à votre médecin. En cas d\'urgence vitale, appelez aussi les secours.'),
+                  'Le SOS sera enregistré localement. La réception par un médecin n’est pas garantie. En cas d\'urgence vitale, appelez aussi les secours.'),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(c, false),
@@ -69,21 +71,24 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final m = context.watch<MonitorController>();
     final app = context.watch<AppState>();
-    final st = sevStyle(m.state);
+    final lost = m.signalLost;
+    final st = lost
+        ? const SevStyle(C.warn, Icons.sensors_off_rounded, 'Signal perdu')
+        : sevStyle(m.state);
     final first = app.user?.name.split(' ').first ?? '';
-    final msg = switch (m.state) {
-      Severity.normal => 'Votre fréquence cardiaque est dans la plage normale.',
-      Severity.attention =>
-        'Valeur hors plage depuis peu. Restez au repos et surveillez.',
-      Severity.critical =>
-        'Anomalie persistante : votre médecin est prévenu. En cas de symptôme grave, appelez les secours.',
-    };
+    final msg = lost
+        ? 'Aucune mesure récente. Vérifiez votre capteur.'
+        : switch (m.state) {
+            Severity.normal => 'Votre fréquence cardiaque est dans la plage normale.',
+            Severity.attention =>
+              'Valeur hors plage depuis peu. Restez au repos et surveillez.',
+            Severity.critical =>
+              'Anomalie persistante : réception médicale non confirmée. En cas de symptôme grave, appelez les secours.',
+          };
     final connLabel = switch (m.status) {
       SourceStatus.idle => 'Aucun capteur connecté',
       SourceStatus.connecting => 'Connexion en cours…',
-      SourceStatus.connected => m.simulating
-          ? 'Mode simulation (données fictives)'
-          : 'Capteur connecté',
+      SourceStatus.connected => 'Capteur connecté',
       SourceStatus.reconnecting => 'Connexion perdue : reconnexion…',
     };
     return ListView(
@@ -97,11 +102,21 @@ class _HomeScreenState extends State<HomeScreen> {
                   Text('Bonjour $first 👋',
                       style: const TextStyle(
                           fontSize: 24, fontWeight: FontWeight.w900)),
-                  const Text('Suivi en temps réel',
-                      style: TextStyle(color: C.muted)),
+                  Text(lost ? 'Suivi interrompu' : 'Suivi en temps réel',
+                      style: const TextStyle(color: C.muted)),
                 ])),
             const Brand(size: 34, showTagline: false),
           ]),
+          if (m.measurementStorageError || m.droppedMeasurementCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                'Stockage local : ${m.unsavedMeasurementCount} lot(s) non confirmé(s), '
+                '${m.droppedMeasurementCount} lot(s) non conservé(s). '
+                'Les données non enregistrées peuvent être perdues si vous fermez l’application.',
+                style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+              ),
+            ),
           const SizedBox(height: 14),
           // Carte principale : jauge + courbe
           AnimatedContainer(
@@ -121,31 +136,42 @@ class _HomeScreenState extends State<HomeScreen> {
                 ]),
             child: Column(children: [
               Row(children: [
-                BpmGauge(
+                Opacity(
+                  opacity: lost ? 0.6 : 1,
+                  child: BpmGauge(
+                    key: ValueKey(lost),
                     bpm: m.bpm,
-                    color: m.bpm == null
+                    color: lost || m.bpm == null
                         ? Colors.white54
                         : (m.state == Severity.normal
                             ? const Color(0xFF4DFFB0)
                             : st.color)),
+                ),
                 const SizedBox(width: 16),
                 Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      Pill(st.label,
-                          color: st.color, icon: st.icon, filled: true),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Pill(m.bpm == null ? 'En attente' : st.label,
+                            color: st.color, icon: st.icon, filled: true),
+                      ),
                       const SizedBox(height: 10),
-                      const Text('Fréquence cardiaque',
-                          style:
-                              TextStyle(color: Colors.white70, fontSize: 12)),
-                      if (m.smoothed != null)
+                      if (lost)
+                        Text('Dernière mesure : ${fmtTime(m.lastMeasurementAt!.toLocal())}',
+                            style: const TextStyle(
+                                color: Colors.white, fontWeight: FontWeight.w700))
+                      else
+                        const Text('Fréquence cardiaque',
+                            style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      if (!lost && m.smoothed != null)
                         Text('Moyenne lissée : ${m.smoothed!.round()} BPM',
                             style: const TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w700)),
                       Text(
-                          'Seuils : ${m.thresholds.low}–${m.thresholds.high} BPM',
+                          'Seuils personnalisés • Non disponible',
                           style: const TextStyle(
                               color: Colors.white54, fontSize: 12)),
                     ])),
@@ -154,8 +180,7 @@ class _HomeScreenState extends State<HomeScreen> {
               BpmChart(
                   dark: true,
                   height: 90,
-                  low: m.thresholds.low,
-                  high: m.thresholds.high,
+                  color: lost ? Colors.white38 : null,
                   spots: [
                     for (var i = 0; i < m.series.length; i++)
                       FlSpot(i.toDouble(), m.series[i].toDouble())
@@ -171,11 +196,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Row(children: [
                 CircleAvatar(
                     backgroundColor: C.blue.withOpacity(.12),
-                    child: Icon(
-                        m.simulating
-                            ? Icons.science_outlined
-                            : Icons.bluetooth_rounded,
-                        color: C.blue)),
+                    child: const Icon(Icons.bluetooth_rounded, color: C.blue)),
                 const SizedBox(width: 12),
                 Expanded(
                     child: Column(
@@ -196,16 +217,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       color: C.ok, icon: Icons.battery_std_rounded),
                 const Icon(Icons.chevron_right_rounded, color: C.muted),
               ]),
-              if (m.simulating) ...[
-                const SizedBox(height: 10),
-                Wrap(spacing: 8, children: [
-                  for (final s in Scenario.values)
-                    ChoiceChip(
-                        label: Text(scenarioLabel(s)),
-                        selected: m.scenario == s,
-                        onSelected: (_) => m.startSimulation(s)),
-                ]),
-              ],
             ]),
           ),
           const SizedBox(height: 12),
@@ -220,32 +231,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Text('État actuel : ${st.label}',
+                    Text(m.bpm == null ? 'État non disponible' : 'État actuel : ${st.label}',
                         style: TextStyle(
                             fontWeight: FontWeight.w900, color: st.color)),
-                    Text(msg, style: const TextStyle(fontSize: 12.5)),
+                    Text(m.bpm == null ? 'En attente de mesure' : msg, style: const TextStyle(fontSize: 12.5)),
                   ])),
             ]),
           ),
-          if (app.link.status != LinkStatus.accepted) ...[
-            const SizedBox(height: 12),
-            AppCard(
-              onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LinkDoctorScreen())),
-              child: Row(children: [
-                const Icon(Icons.link_rounded, color: C.warn),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: Text(
-                        app.link.status == LinkStatus.pending
-                            ? 'Demande envoyée : en attente de la confirmation de votre médecin.'
-                            : 'Associez votre médecin pour qu\'il reçoive vos alertes.',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 13))),
-                const Icon(Icons.chevron_right_rounded, color: C.muted),
-              ]),
-            ),
-          ],
           const SizedBox(height: 16),
           FilledButton(
             style: FilledButton.styleFrom(

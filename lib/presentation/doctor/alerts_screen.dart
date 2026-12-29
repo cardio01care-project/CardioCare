@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 import '../../core/theme.dart';
-import '../../core/widgets.dart';
-import '../../data/api.dart';
 import '../../data/models.dart';
 import '../alert_tile.dart';
 import 'alert_detail_screen.dart';
+import 'doctor_alerts_view.dart';
 
 class AlertsScreen extends StatefulWidget {
   const AlertsScreen({super.key});
@@ -19,7 +17,6 @@ class _AlertsScreenState extends State<AlertsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final api = context.read<CardioApi>();
     return Column(children: [
       const Padding(padding: EdgeInsets.fromLTRB(16, 12, 16, 4), child: Align(alignment: Alignment.centerLeft,
           child: Text('Alertes', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)))),
@@ -39,24 +36,23 @@ class _AlertsScreenState extends State<AlertsScreen> {
             for (final s in AlertStatus.values) DropdownMenuItem(value: s, child: Text(alertStatusLabel(s)))],
           onChanged: (v) => setState(() => _status = v))),
       ])),
-      Expanded(child: AsyncView<List<AlertItem>>(
-        key: ValueKey('$_sev$_status'),
-        refreshOn: api.changes, // mise à jour en temps réel
-        load: () async {
-          final l = await api.alerts(severity: _sev, status: _status);
+      Expanded(child: DoctorAlertsView(
+        builder: (c, data) {
+          final l = data.alerts.where((a) =>
+              (_sev == null || a.severity == _sev) &&
+              (_status == null || a.status == _status)).toList();
           // critiques non traitées en premier, puis par date
           l.sort((a, b) {
             int rank(AlertItem x) => x.status == AlertStatus.handled ? 2 : (x.severity == Severity.critical ? 0 : 1);
             final r = rank(a).compareTo(rank(b));
             return r != 0 ? r : b.at.compareTo(a.at);
           });
-          return l;
-        },
-        builder: (c, l) => l.isEmpty
+          return l.isEmpty
             ? const Center(child: Text('Aucune alerte.', style: TextStyle(color: C.muted)))
             : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
                 for (final a in l) AlertTile(a, showName: true, onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AlertDetailScreen(alertId: a.id)))),
-              ]),
+              ]);
+        },
       )),
     ]);
   }

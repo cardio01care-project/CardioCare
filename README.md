@@ -1,25 +1,54 @@
 # CardioCare : front Flutter (projet pédagogique)
 
-> N'est pas un dispositif médical. Données de démonstration entièrement fictives.
+> Projet pédagogique. N'est pas un dispositif médical.
 
-## Lancer
-```bash
-flutter create . --platforms=android --org com.cardiocare   # génère le dossier android/ (une seule fois)
-flutter pub get
-flutter run
-flutter test
+## Lancer Android avec CardioCare-Test
+
+Après clonage, exécutez `flutter pub get` à la racine du projet.
+Le flavor Android par défaut est `production`. En mode debug, les deux
+lancements utilisent `config/env.test.json`. Ce fichier local est ignoré par Git. S’il manque,
+copiez `config/env.test.example.json` vers ce chemin. Remplacez les deux valeurs
+fictives par celles de CardioCare-Test dans **Supabase → Project Settings → API**.
+Si la CLI Supabase est liée, l’URL doit correspondre au projet lié.
+Ne mettez jamais de mot de passe, de clé privée ou de clé `service_role` dans ce fichier.
+
+- **Terminal** — Depuis la racine du projet, tapez `flutter run`.
+- **VS Code** — Sélectionnez l’appareil Android puis cliquez sur **Run** au-dessus de `main()` dans `lib/main.dart`, ou appuyez sur F5.
+
+Gradle valide et inclut la configuration publique uniquement dans l’APK de débogage.
+Les paramètres explicites de VS Code restent prioritaires. Le script `./run_test.ps1`
+reste facultatif et son option `-CheckOnly` permet de vérifier le fichier.
+
+| Paramètre | Rôle et valeur par défaut |
+|---|---|
+| `SUPABASE_URL` | URL HTTPS du projet, obligatoire. |
+| `SUPABASE_PUBLISHABLE_KEY` | Clé publique `sb_publishable_…`, obligatoire. |
+| `PATIENT_ASSOCIATION_ENABLED` | Activation du patient associé, `true` par défaut. |
+| `CARDIOCARE_ENABLE_SECRETARY_EMAIL_V2` | Création et activation de l’assistant par e-mail, `true` par défaut. |
+| `OFFLINE_PUBLIC_KEY_B64` | Clé publique RSA au format PEM SPKI encodée en Base64, vide par défaut. |
+| `OFFLINE_ISSUER` | Émetteur attendu des autorisations signées, vide par défaut. |
+
+Les deux paramètres hors ligne restent volontairement vides pour ce profil.
+Renseignez-les ensemble uniquement si le serveur émet les autorisations correspondantes.
+Une valeur seule bloque le démarrage. Pour désactiver explicitement une activation,
+utilisez `false`. Après toute modification, arrêtez puis relancez l’application.
+
+### Validation Flutter
+
+```powershell
+flutter analyze --no-pub
+$testsLocaux = Get-ChildItem test -Recurse -File -Filter '*_test.dart' |
+  Where-Object { $_.Name -notlike '*_real_integration_test.dart' } |
+  Select-Object -ExpandProperty FullName
+flutter test --no-pub @testsLocaux
 ```
-Choisissez **Patient** ou **Médecin**, créez votre compte et confirmez votre adresse par e-mail. Reconnectez-vous avec ce rôle. Le projet Supabase est configuré dans l’application. Pour utiliser un autre projet, passez `--dart-define=SUPABASE_URL=...` et `--dart-define=SUPABASE_PUBLISHABLE_KEY=...` à `flutter run`. Le rôle choisi sert à ouvrir l’espace pédagogique correspondant. Les données de suivi restent simulées en mémoire.
 
 ### Mot de passe oublié
 
 Le bouton ouvre directement la récupération par e-mail. L’option **Utiliser mon code de secours** permet aussi de récupérer le compte sans e-mail. À la première connexion après activation, chaque patient ou médecin peut copier sa clé. Le profil permet de la remplacer. Après une récupération avec la clé, la nouvelle clé remplace l’ancienne. Après cinq clés incorrectes, la vérification est suspendue pendant une heure.
 
-Pour activer l’option de secours dans Supabase, exécutez `supabase/migrations/202611120001_recovery_keys.sql` dans le SQL Editor du projet, puis déployez la fonction depuis ce dossier :
-
-```bash
-supabase functions deploy reset-with-code --no-verify-jwt --project-ref exmucforycvmioqbapky
-```
+L’option de secours dépend de la migration de récupération et de la fonction
+Edge `reset-with-code` déjà disponibles sur le backend de test.
 
 La fonction publique vérifie la clé avant de modifier le mot de passe. La génération depuis le profil exige une session authentifiée. Le parcours par e-mail reste accessible aux utilisateurs sans clé.
 
@@ -27,35 +56,22 @@ Dans **Supabase → Authentication → Email Templates → Reset Password**, uti
 
 Depuis **Mot de passe oublié ?**, indiquez votre adresse, saisissez le code reçu puis confirmez un nouveau mot de passe d’au moins six caractères. Le renvoi du code est disponible après 60 secondes. Reconnectez-vous avec le rôle du compte.
 
-### Android : à ajouter après `flutter create`
-`android/app/build.gradle` : `minSdkVersion 26` (Android 8+).
-`android/app/src/main/AndroidManifest.xml`, avant `<application>` :
-```xml
-<uses-permission android:name="android.permission.INTERNET"/>
-<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
-<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
-<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
-<uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
-<uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
-```
+### Configuration Android
 
-## Démo sans capteur
-Patient > Accueil > carte « Capteur » > **Mode simulation** > scénario *Tachycardie* : après 30 s, l'alerte se déclenche
-et l'écran « Alerte cardiaque » s'ouvre.
+Le dossier `android/` est déjà présent. Les variantes et la version Android
+minimale sont définies dans `android/app/build.gradle.kts`. Les permissions
+Internet et Bluetooth sont déclarées dans `android/app/src/main/AndroidManifest.xml`.
 
-## Brancher le backend
-Tout passe par `lib/data/api.dart` (interface `CardioApi`). Le développeur backend écrit `class XxxApi implements CardioApi`
-et remplace `MockApi()` dans `lib/main.dart`. Points d'attention :
-- `changes` : flux à alimenter avec le temps réel (nouvelle alerte, changement de statut, seuils).
-- `sendAlert` doit lever une exception si l'envoi échoue : le front affiche « alerte non transmise » et réessaie (en mémoire ; persistance hors-ligne à prévoir côté données).
-- Notifications push (FCM) : non incluses ici (côté backend + `firebase_messaging` à ajouter).
-- Aucune donnée de santé dans le texte des notifications (ex. « Nouvelle alerte pour un patient »).
+## Backend
+
+Le flavor Android `production` utilise Supabase Online. L'application lit
+`SUPABASE_URL` et `SUPABASE_PUBLISHABLE_KEY` au lancement. Floor et SQLite
+conservent le cache autorisé et la file de synchronisation sur le téléphone.
 
 ## Structure
 ```
 lib/core/          thème, widgets partagés, formats
-lib/data/          models, api (contrat), mock_api, heart_rate_source (BLE + simulation)
+lib/data/          modèles, API Supabase, stockage Floor/SQLite, source BLE
 lib/domain/        analysis_engine (règles, Dart pur), monitor_controller
 lib/state/         AppState (session)
 lib/presentation/  auth/, patient/, doctor/

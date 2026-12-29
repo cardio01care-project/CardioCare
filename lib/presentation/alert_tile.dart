@@ -27,13 +27,15 @@ class AlertTile extends StatelessWidget {
           if (showName) Text(a.patientName, style: const TextStyle(fontWeight: FontWeight.w800)),
           Text('${alertTypeLabel(a.type)}${a.bpm != null ? ' – ${a.bpm} BPM' : ''}',
               style: TextStyle(fontWeight: showName ? FontWeight.w500 : FontWeight.w800, fontSize: showName ? 12.5 : 14)),
-          Text('${fmtAgo(a.at)}${a.durationS > 0 ? ' • ${a.durationS} s' : ''}${a.simulated ? ' • simulation' : ''}',
+          Text('${fmtAgo(a.at)}${a.durationS > 0 ? ' • ${a.durationS} s' : ''} • ${a.source.label}',
               style: const TextStyle(fontSize: 12, color: C.muted)),
+          if (a.deliveryLabel != null)
+            Text(a.deliveryLabel!, style: const TextStyle(fontSize: 12)),
         ])),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
           SevPill(a.severity),
           const SizedBox(height: 4),
-          StatusPill(a.status),
+          if (a.deliveryLabel == null || a.status != AlertStatus.sent) StatusPill(a.status),
         ]),
         if (onTap != null) const Icon(Icons.chevron_right_rounded, color: C.muted),
       ]),

@@ -15,9 +15,8 @@ class DeviceScreen extends StatefulWidget {
 }
 
 class _DeviceScreenState extends State<DeviceScreen> {
-  bool _sim = false, _asked = false, _scanning = false, _allDevices = true;
+  bool _asked = false, _scanning = false, _allDevices = true;
   StreamSubscription<List<ScanResult>>? _scanSub;
-  Scenario _scenario = Scenario.normal;
   ScanResult? _selected;
   List<ScanResult> _results = [];
   String? _error;
@@ -58,9 +57,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
 
   Future<void> _connect() async {
     final m = context.read<MonitorController>();
-    if (_sim) {
-      await m.startSimulation(_scenario);
-    } else if (_selected != null) {
+    if (_selected != null) {
       final d = _selected!.device;
       try { await FlutterBluePlus.stopScan(); } catch (_) {}
       await m.useSource(BleHeartRateSource(d), d.platformName.isEmpty ? 'Capteur BLE' : d.platformName);
@@ -79,7 +76,6 @@ class _DeviceScreenState extends State<DeviceScreen> {
         const Center(child: Text('Connexion Bluetooth (BLE)', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900))),
         const Center(child: Text('Recherchez et connectez votre capteur cardiaque.', style: TextStyle(color: C.muted, fontSize: 13))),
         const SizedBox(height: 12),
-        if (!_sim) ...[
           AppCard(color: C.blue.withOpacity(.06), child: const Text(
               "Pour détecter votre capteur, l'application a besoin de l'autorisation Bluetooth (et de la localisation sur Android 11 ou moins). Aucune donnée de localisation n'est enregistrée.",
               style: TextStyle(fontSize: 12.5))),
@@ -93,7 +89,7 @@ class _DeviceScreenState extends State<DeviceScreen> {
           if (_error != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(_error!, style: const TextStyle(color: C.crit))),
           if (!_asked) OutlinedButton.icon(onPressed: _scan, icon: const Icon(Icons.search_rounded), label: const Text('Autoriser et rechercher')),
           if (_asked && _results.isEmpty && !_scanning && _error == null)
-            const Padding(padding: EdgeInsets.all(12), child: Text('Aucun capteur trouvé. Vérifiez qu\'il est allumé, ou utilisez le mode simulation.', style: TextStyle(color: C.muted))),
+            const Padding(padding: EdgeInsets.all(12), child: Text('Aucun capteur trouvé. Vérifiez qu’il est allumé.', style: TextStyle(color: C.muted))),
           for (final r in _results)
             AppCard(
               margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(12),
@@ -108,23 +104,12 @@ class _DeviceScreenState extends State<DeviceScreen> {
                 if (_selected?.device.remoteId == r.device.remoteId) const Icon(Icons.check_circle_rounded, color: C.blue),
               ]),
             ),
-        ],
         const SizedBox(height: 8),
-        AppCard(child: Column(children: [
-          SwitchListTile(
-              contentPadding: EdgeInsets.zero, value: _sim, onChanged: (v) => setState(() => _sim = v),
-              secondary: const CircleAvatar(backgroundColor: Color(0x1A6D3FE0), child: Icon(Icons.science_outlined, color: C.purple)),
-              title: const Text('Mode simulation', style: TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: const Text('Tester l\'application sans capteur (données fictives)', style: TextStyle(fontSize: 12))),
-          if (_sim) Wrap(spacing: 8, children: [
-            for (final s in Scenario.values) ChoiceChip(label: Text(scenarioLabel(s)), selected: _scenario == s, onSelected: (_) => setState(() => _scenario = s)),
-          ]),
-        ])),
         const SizedBox(height: 16),
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: C.blue),
-          onPressed: (_sim || _selected != null) ? _connect : null,
-          icon: const Icon(Icons.sync_rounded), label: Text(_sim ? 'Démarrer la simulation' : 'Se connecter')),
+          onPressed: (_selected != null) ? _connect : null,
+          icon: const Icon(Icons.sync_rounded), label: const Text('Se connecter')),
         if (m.running) ...[
           const SizedBox(height: 10),
           OutlinedButton(onPressed: () async { await m.stop(); if (context.mounted) Navigator.pop(context); }, child: const Text('Déconnecter la source actuelle')),

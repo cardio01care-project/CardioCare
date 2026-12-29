@@ -1,4 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/app_config.dart';
 
 /// Création du compte « Assistant médical » par le médecin.
 ///
@@ -9,17 +10,25 @@ class SecretaryAccounts {
   const SecretaryAccounts(this.client);
   final SupabaseClient? client;
 
-  Future<void> create(
-      {required String name,
-      required String email,
-      required String password}) async {
+  /// Retourne true si le serveur a confirmé la demande d’envoi du code.
+  Future<bool> create({required String name, required String email}) async {
+    if (!AppConfig.current.secretaryEnabled) {
+      throw Exception(
+          'Activation assistant non disponible dans cette version.');
+    }
+
     final c = client;
     if (c == null) {
       throw Exception('Service indisponible : Supabase n’est pas configuré.');
     }
     try {
-      await c.functions.invoke('create-secretary',
-          body: {'name': name, 'email': email, 'password': password});
+      final result = await c.functions
+          .invoke('create-secretary', body: {'name': name, 'email': email});
+      if (result.status != 201 ||
+          result.data?['status'] != 'pending_activation') {
+        throw StateError('Réponse inattendue');
+      }
+      return result.data?['delivery_status'] == 'sent';
     } on FunctionException catch (e) {
       final d = e.details;
       final msg = d is Map && d['error'] is String
@@ -29,9 +38,10 @@ class SecretaryAccounts {
     } catch (e) {
       final s = e.toString();
       if (s.contains('SocketException') || s.contains('ClientException')) {
-        throw Exception('Pas de connexion Internet. Réessayez une fois connecté.');
+        throw Exception(
+            'Pas de connexion Internet. Réessayez une fois connecté.');
       }
-      rethrow;
+      throw Exception('Création non confirmée. Faites vérifier la demande.');
     }
   }
 }

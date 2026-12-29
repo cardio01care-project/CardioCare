@@ -48,8 +48,7 @@ class SupabaseRemoteSync implements RemoteSync {
           'rule': r['rule'],
           'low': r['low'],
           'high': r['high'],
-          'status': r['status'],
-          'note': r['note'],
+          // Medical fields belong to the server, even on replay of old rows.
           'position': r['position'],
           'simulated': ((r['simulated'] as int?) ?? 0) == 1,
           'occurred_at': _iso(r['occurred_at']),
@@ -72,12 +71,30 @@ class SupabaseRemoteSync implements RemoteSync {
   Future<Set<String>> upsert(
       LocalTable table, List<Map<String, Object?>> rows) async {
     try {
+      if (table == LocalTable.alerts && rows.isNotEmpty) {
+        final user = await _client.auth.getUser();
+        if (rows.any((r) => r['patient_id'] != user.user?.id)) {
+          throw const SyncDenied();
+        }
+        // RLS checks the current active role and owner on every write.
+      }
       final data = await _client
           .from(table.sqlName)
           .upsert([for (final r in rows) toServer(table, r)], onConflict: 'id')
           .select('id');
       return {for (final r in data) r['id'] as String};
+    } on AuthException catch (e) {
+      if (e.statusCode == '401' || e.statusCode == '403') {
+        throw const SyncDenied();
+      }
+      rethrow;
     } on PostgrestException catch (e) {
+      if (e.code == '42501' || e.code == 'PGRST301' || e.code == 'PGRST303') {
+        throw const SyncDenied();
+      }
+      if (table == LocalTable.measurements && e.code == '23514') {
+        throw const SyncMeasurementRejected();
+      }
       // 42P01 : table inconnue ; PGRST205 : table absente du cache de schéma.
       if (e.code == '42P01' || e.code == 'PGRST205' || e.code == 'PGRST204') {
         throw SyncUnavailable(e.message);

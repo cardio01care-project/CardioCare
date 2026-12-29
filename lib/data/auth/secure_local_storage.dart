@@ -6,7 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// Stockage sécurisé de la session Supabase.
 class SecureLocalStorage extends LocalStorage {
   static const FlutterSecureStorage _storage =
-      FlutterSecureStorage();
+      FlutterSecureStorage(aOptions: AndroidOptions(resetOnError: false));
 
   @override
   Future<void> initialize() async {

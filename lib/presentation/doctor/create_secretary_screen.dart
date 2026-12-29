@@ -1,7 +1,4 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -19,28 +16,14 @@ class CreateSecretaryScreen extends StatefulWidget {
 class _CreateSecretaryScreenState extends State<CreateSecretaryScreen> {
   final _name = TextEditingController();
   final _email = TextEditingController();
-  final _pass = TextEditingController();
-  bool _hide = false, _loading = false;
+  bool _loading = false;
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _pass.text = _generate();
-  }
 
   @override
   void dispose() {
     _name.dispose();
     _email.dispose();
-    _pass.dispose();
     super.dispose();
-  }
-
-  static String _generate() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-    final r = Random.secure();
-    return List.generate(10, (_) => chars[r.nextInt(chars.length)]).join();
   }
 
   Future<void> _create() async {
@@ -53,33 +36,25 @@ class _CreateSecretaryScreenState extends State<CreateSecretaryScreen> {
       setState(() => _error = 'Saisissez une adresse e-mail valide.');
       return;
     }
-    if (_pass.text.length < 8) {
-      setState(() =>
-          _error = 'Le mot de passe doit contenir au moins 8 caractères.');
-      return;
-    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      await SecretaryAccounts(context.read<SupabaseClient?>())
-          .create(name: name, email: email, password: _pass.text);
+      final codeSent = await SecretaryAccounts(context.read<SupabaseClient?>())
+          .create(name: name, email: email);
       if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Text('Compte créé'),
-          content: Text(
-              'Transmettez ces identifiants à $name :\n\nE-mail : $email\nMot de passe : ${_pass.text}\n\nElle se connecte avec le rôle « Assistant médical ». Conseillez-lui de changer son mot de passe.'),
+          title: const Text('Compte en attente'),
+          content: Text(codeSent
+              ? 'Un code d’activation a été envoyé à $email. Le compte de $name reste inactif jusqu’à son activation.'
+              : 'Le compte de $name est créé, mais l’envoi du code a échoué. L’assistant peut en demander un depuis l’écran d’activation.'),
           actions: [
             TextButton(
-              onPressed: () => Clipboard.setData(ClipboardData(
-                  text: 'E-mail : $email\nMot de passe : ${_pass.text}')),
-              child: const Text('Copier'),
-            ),
-            TextButton(
-                onPressed: () => Navigator.pop(c), child: const Text('Terminé')),
+                onPressed: () => Navigator.pop(c),
+                child: const Text('Terminé')),
           ],
         ),
       );
@@ -123,22 +98,12 @@ class _CreateSecretaryScreenState extends State<CreateSecretaryScreen> {
               keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(labelText: 'E-mail')),
           const SizedBox(height: 12),
-          TextField(
-            controller: _pass,
-            obscureText: _hide,
-            decoration: InputDecoration(
-              labelText: 'Mot de passe temporaire',
-              suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(
-                    tooltip: 'Générer',
-                    icon: const Icon(Icons.refresh_rounded),
-                    onPressed: () => setState(() => _pass.text = _generate())),
-                IconButton(
-                    icon: Icon(_hide
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined),
-                    onPressed: () => setState(() => _hide = !_hide)),
-              ]),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'L’assistant confirme son email et choisit son propre mot de passe.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: C.muted),
             ),
           ),
           if (_error != null)

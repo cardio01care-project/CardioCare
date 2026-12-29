@@ -1,0 +1,36 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "CardioCare-Test — Android debug",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/lib/main.dart",
+      "flutterMode": "debug",
+      "console": "debugConsole",
+      "preLaunchTask": "CardioCare-Test: vérifier config/env.test.json",
+      "toolArgs": [
+        "--flavor",
+        "production",
+        "--dart-define-from-file=config/env.test.json"
+      ]
+    },
+    {
+      "name": "CardioCare-Test — config/env.test.json",
+      "type": "dart",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/lib/main.dart",
+      "templateFor": "lib/main.dart",
+      "flutterMode": "debug",
+      "console": "debugConsole",
+      "preLaunchTask": "CardioCare-Test: vérifier config/env.test.json",
+      "toolArgs": [
+        "--flavor",
+        "production",
+        "--dart-define-from-file=config/env.test.json"
+      ]
+    }
+  ]
+}

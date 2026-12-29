@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/widgets.dart';
+import '../../data/api.dart';
+import '../../state/app_state.dart';
 import '../../domain/monitor_controller.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
@@ -19,14 +21,23 @@ class _PatientShellState extends State<PatientShell> {
   void initState() {
     super.initState();
     context.read<MonitorController>().init();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshLink();
+    });
   }
+
+  void _refreshLink() =>
+      context.read<AppState>().refreshLink(context.read<CardioApi>());
 
   @override
   Widget build(BuildContext context) => GScaffold(
         body: IndexedStack(index: _i, children: const [HomeScreen(), PatientHistoryScreen(), SymptomsScreen(), PatientProfileScreen()]),
         bottom: NavigationBar(
           selectedIndex: _i,
-          onDestinationSelected: (v) => setState(() => _i = v),
+          onDestinationSelected: (v) {
+            setState(() => _i = v);
+            if (v == 3) _refreshLink();
+          },
           destinations: const [
             NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Accueil'),
             NavigationDestination(icon: Icon(Icons.bar_chart_outlined), selectedIcon: Icon(Icons.bar_chart_rounded), label: 'Historique'),

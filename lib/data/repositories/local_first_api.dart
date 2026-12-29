@@ -5,10 +5,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../domain/analysis_engine.dart';
 import '../api.dart';
-import '../local/alert_cache.dart';
+import '../supabase_api.dart';
 import '../local/local_db.dart';
 import '../local/local_store.dart';
-import '../local/patient_cache.dart';
 import '../sync/sync_service.dart';
 import '../models.dart';
 
@@ -22,7 +21,7 @@ import '../models.dart';
 ///   en attente et les lignes déjà synchronisées s'affichent de la même façon.
 ///
 /// Tout le reste (médecin, patients, seuils, lien médecin…) est délégué à
-/// [inner] (aujourd'hui `MockApi`, plus tard l'API Supabase).
+/// [inner].
 ///
 /// L'envoi vers Supabase n'est pas fait ici : il sera assuré par un service de
 /// synchronisation séparé, qui lit les lignes `pending` de [store].
@@ -35,7 +34,6 @@ class LocalFirstApi implements CardioApi {
     this.ownPatientId,
     this.ownPatientName = '',
     this.retention = const Duration(days: 7),
-    this.maxChartPoints = 360,
     Uuid? uuid,
     DateTime Function()? clock,
   })  : _uuid = uuid ?? const Uuid(),
@@ -43,7 +41,26 @@ class LocalFirstApi implements CardioApi {
     _innerSub = inner.changes.listen((_) => _changes.add(null));
   }
 
-  final CardioApi inner;
+  final SupabaseApi inner;
+
+  void _checkOwner() {
+    final access = inner.access;
+    access.check(Role.patient);
+    if (ownPatientId != access.user || userId != access.user) throw const Unavailable();
+  }
+
+  Future<List<Map<String,Object?>>> _ownRows(LocalTable table, String id,
+      DateTime from, DateTime to) async {
+    _checkOwner();
+    final access = inner.access;
+    Future<List<Map<String,Object?>>> read() async {
+      final rows = await store.between(table,patientId:id,from:from,to:to);
+      _checkOwner();
+      if (rows.any((r)=> r['patient_id'] != id)) throw const Unavailable();
+      return rows;
+    }
+    return access.transaction(read);
+  }
   final LocalStore store;
 
   /// Base complète (cache du médecin, dates de synchronisation). Facultative :
@@ -60,15 +77,13 @@ class LocalFirstApi implements CardioApi {
   /// Durée pendant laquelle les lignes déjà synchronisées restent en local.
   final Duration retention;
 
-  /// Nombre maximal de points renvoyés à un graphique (moyennes par blocs).
-  final int maxChartPoints;
-
   /// Vrai quand une synchronisation vers le serveur est branchée et joignable.
   /// Tant que c'est faux, les alertes restent sur le téléphone (voir l'écran
   /// d'alerte).
   bool serverConnected = false;
 
   final Uuid _uuid;
+
   final DateTime Function() _clock;
   final _changes = StreamController<void>.broadcast();
   StreamSubscription<void>? _innerSub;
@@ -76,9 +91,13 @@ class LocalFirstApi implements CardioApi {
   @override
   Stream<void> get changes => _changes.stream;
 
+  // Separate from [changes]: measurements arrive every few seconds.
+  final _measurementChanges = StreamController<void>.broadcast();
+  Stream<void> get measurementChanges => _measurementChanges.stream;
+
   /// À appeler une fois après la création : nettoyage du cache ancien.
   void start() {
-    unawaited(purgeOld().catchError((Object _) {}));
+    // Purge suspendue pendant la validation du PULL.
   }
 
   SyncService? _sync;
@@ -87,6 +106,10 @@ class LocalFirstApi implements CardioApi {
   /// déclenchent ; [serverConnected] suit sa disponibilité.
   void attachSync(SyncService service) {
     _sync = service;
+  }
+
+  void notifyAlertSync() {
+    if (!_changes.isClosed) _changes.add(null);
   }
 
   /// Date de la dernière synchronisation réussie (null si jamais).
@@ -99,21 +122,14 @@ class LocalFirstApi implements CardioApi {
     return c == null ? null : DateTime.fromMillisecondsSinceEpoch(c.$2);
   }
 
-  /// Date à laquelle la liste de patients affichée a été reçue du serveur
-  /// (pour ne pas présenter d'anciennes données comme actuelles).
-  DateTime? patientsCachedAt;
-
-  /// Vrai si la dernière liste de patients vient du cache (hors ligne).
-  bool patientsFromCache = false;
-
   void dispose() {
     _sync?.dispose();
     _innerSub?.cancel();
+    inner.dispose();
     _changes.close();
+    _measurementChanges.close();
   }
 
-  /// Supprime les lignes déjà synchronisées plus anciennes que [retention].
-  /// Les lignes en attente ne sont jamais supprimées.
   Future<void> purgeOld() async {
     final before = _clock().subtract(retention);
     for (final table in LocalTable.values) {
@@ -124,111 +140,55 @@ class LocalFirstApi implements CardioApi {
   bool _isMine(String? patientId) =>
       ownPatientId != null && patientId == ownPatientId;
 
-  static int _ms(DateTime d) => d.toUtc().millisecondsSinceEpoch;
+  static int _ms(DateTime date) => date.toUtc().millisecondsSinceEpoch;
   static DateTime _dt(Object? ms) =>
       DateTime.fromMillisecondsSinceEpoch(ms as int);
-
-  /// Vrai si l'erreur vient d'un problème de réseau (pas d'Internet), comme
-  /// dans `AppState` : sert à décider si une action médecin doit être mise en
-  /// file plutôt que simplement échouer.
-  static bool _isNetworkError(Object e) {
-    final s = e.toString();
-    return s.contains('SocketException') ||
-        s.contains('ClientException') ||
-        s.contains('Failed host lookup') ||
-        s.contains('TimeoutException');
-  }
-
-  /// Ajoute une opération à la file de synchronisation (`sync_queue`) pour le
-  /// compte connecté. Ne contient jamais de mot de passe.
-  Future<void> _enqueueDoctorOp(String kind, Map<String, Object?> payload) {
-    final d = db, u = userId;
-    if (d == null || u == null) return Future<void>.value();
-    return d.queuePut({
-      'id': _uuid.v4(),
-      'user_id': u,
-      'kind': kind,
-      'payload': jsonEncode(payload),
-      'attempts': 0,
-      'last_error': null,
-      'next_retry_at': 0,
-      'created_at': _ms(_clock()),
-    });
-  }
-
-  /// Superpose, sur [list], les modifications d'alertes et de seuils que le
-  /// médecin a faites hors ligne et qui ne sont pas encore confirmées par le
-  /// serveur (toujours dans `sync_queue` : voir `updateAlert`/`setThresholds`).
-  /// Idempotent : rejouer la même valeur une fois le serveur à jour ne change
-  /// rien.
-  Future<List<AlertItem>> _applyPendingAlertEdits(
-      LocalDb d, String u, List<AlertItem> list) async {
-    final ops = await d.queueAllOfKind(u, 'doctor.alert.update');
-    if (ops.isEmpty) return list;
-    final byId = {for (final a in list) a.id: a};
-    for (final op in ops) {
-      final p = jsonDecode(op['payload'] as String) as Map;
-      final id = p['id'] as String?;
-      final a = id == null ? null : byId[id];
-      if (a == null) continue;
-      byId[id!] = a.copyWith(
-        status: p['status'] == null
-            ? null
-            : AlertStatus.values.asNameMap()[p['status']],
-        note: p['note'] as String?,
-      );
-    }
-    return [for (final a in list) byId[a.id] ?? a];
-  }
-
-  Future<List<Patient>> _applyPendingThresholds(
-      LocalDb d, String u, List<Patient> list) async {
-    final ops = await d.queueAllOfKind(u, 'doctor.thresholds.set');
-    if (ops.isEmpty) return list;
-    final byId = {for (final p in list) p.id: p};
-    for (final op in ops) {
-      final p = jsonDecode(op['payload'] as String) as Map;
-      final id = p['patientId'] as String?;
-      final patient = id == null ? null : byId[id];
-      if (patient == null) continue;
-      byId[id!] = patient.copyWith(
-          thresholds: Thresholds(
-              low: p['low'] as int,
-              high: p['high'] as int,
-              minDurationS: p['minDurationS'] as int));
-    }
-    return [for (final p in list) byId[p.id] ?? p];
-  }
 
   // ---------------------------------------------------------------- écriture
 
   @override
-  Future<void> pushMeasurement(int bpm, bool simulated) async {
+  Future<void> pushMeasurement(int bpm, bool simulated,
+      {String? id, DateTime? measuredAt}) async {
+    _checkOwner();
     final patientId = ownPatientId;
     if (patientId == null) return;
-    final now = _ms(_clock());
+    final now = _ms(measuredAt ?? _clock());
+    final measurementId = id ?? _uuid.v4();
     await store.put(LocalTable.measurements, {
-      'id': _uuid.v4(),
+      'id': measurementId,
       'patient_id': patientId,
       'bpm': bpm,
       'simulated': simulated ? 1 : 0,
       'measured_at': now,
       'created_at': now,
       'updated_at': now,
-      'sync_status': SyncStatus.pending.name,
+      'sync_status': canUploadBpm(bpm)
+          ? SyncStatus.pending.name
+          : SyncStatus.quarantined.name,
     });
     _sync?.trigger();
+    if (!simulated) {
+      try {
+        await inner.access.recordCapture(measurementId, now, bpm);
+      } catch (_) {
+        // Already collected. Without an authenticated receipt the UI will
+        // display unknown provenance. Do not enqueue the measurement again.
+      }
+    }
+    if (!_measurementChanges.isClosed) _measurementChanges.add(null);
   }
 
   @override
-  Future<void> sendAlert(AlertDraft draft, {required bool simulated}) async {
+  Future<void> sendAlert(AlertDraft draft,
+      {required bool simulated, String? id}) async {
+    _checkOwner();
     final patientId = ownPatientId;
     if (patientId == null) {
-      return inner.sendAlert(draft, simulated: simulated);
+      return inner.sendAlert(draft, simulated: simulated, id: id);
     }
     final now = _ms(_clock());
     await store.put(LocalTable.alerts, {
-      'id': _uuid.v4(),
+      'id': id ?? _uuid.v4(),
       'patient_id': patientId,
       'patient_name': ownPatientName,
       'type': draft.type,
@@ -254,6 +214,7 @@ class LocalFirstApi implements CardioApi {
   @override
   Future<void> addSymptoms(List<String> symptoms, String comment,
       {String? alertId}) async {
+    _checkOwner();
     final patientId = ownPatientId;
     if (patientId == null) {
       return inner.addSymptoms(symptoms, comment, alertId: alertId);
@@ -280,67 +241,45 @@ class LocalFirstApi implements CardioApi {
   Future<List<Reading>> readings(
       String patientId, DateTime from, DateTime to) async {
     if (!_isMine(patientId)) return inner.readings(patientId, from, to);
-    final rows = await store.between(LocalTable.measurements,
-        patientId: patientId, from: from, to: to);
+    final access = inner.access;
+    final rows = await _ownRows(LocalTable.measurements, patientId, from, to);
+    final confirmed = await access.confirmedCaptures(rows);
+    _checkOwner();
     final all = <Reading>[
-      for (final r in rows) Reading(_dt(r['measured_at']), r['bpm'] as int),
+      for (final r in rows) Reading(_dt(r['measured_at']), r['bpm'] as int,
+          r['simulated'] == 1 ? Provenance.simulated :
+          confirmed.contains(r['id']) && r['simulated'] == 0 ? Provenance.real : Provenance.unknown),
     ];
-    return _downsample(all);
+    _checkOwner();
+    return all;
   }
 
   @override
   Future<List<AlertItem>> alerts(
       {String? patientId, Severity? severity, AlertStatus? status}) async {
     if (!_isMine(patientId)) {
-      // Médecin : lu depuis le serveur, avec repli sur le dernier cache connu
-      // hors ligne, et superposition des modifications pas encore confirmées
-      // (voir `updateAlert`).
-      final d = db, u = userId;
-      List<AlertItem> list;
-      try {
-        list = await inner.alerts(
-            patientId: patientId, severity: severity, status: status);
-        if (d != null && u != null) {
-          try {
-            await d.cachePut(u, 'alerts', encodeAlerts(list), _ms(_clock()));
-          } catch (_) {}
-        }
-      } catch (e) {
-        if (d == null || u == null) rethrow;
-        final c = await d.cacheGet(u, 'alerts');
-        if (c == null) rethrow;
-        list = decodeAlerts(c.$1)
-            .where((a) =>
-                (severity == null || a.severity == severity) &&
-                (status == null || a.status == status))
-            .toList();
-      }
-      if (d != null && u != null) {
-        list = await _applyPendingAlertEdits(d, u, list);
-      }
-      return list;
+      return inner.alerts(patientId: patientId, severity: severity, status: status);
     }
-    final rows = await store.between(LocalTable.alerts,
-        patientId: ownPatientId!,
-        from: DateTime.fromMillisecondsSinceEpoch(0),
-        to: _clock().add(const Duration(days: 1)));
+    final rows = await _ownRows(LocalTable.alerts,ownPatientId!,
+        DateTime.fromMillisecondsSinceEpoch(0),_clock().add(const Duration(days: 1)));
     final list = <AlertItem>[
       for (final r in rows) _alertFromRow(r),
-    ].where((a) =>
-        (severity == null || a.severity == severity) &&
-        (status == null || a.status == status)).toList();
+    ]
+        .where((a) =>
+            (severity == null || a.severity == severity) &&
+            (status == null || a.status == status))
+        .toList();
     list.sort((a, b) => b.at.compareTo(a.at));
     return list;
   }
 
   @override
   Future<List<SymptomEntry>> symptoms() async {
+    _checkOwner();
     final patientId = ownPatientId;
     if (patientId == null) return inner.symptoms();
-    final rows = await store.between(LocalTable.symptoms,
-        patientId: patientId,
-        from: DateTime.fromMillisecondsSinceEpoch(0),
-        to: _clock().add(const Duration(days: 1)));
+    final rows = await _ownRows(LocalTable.symptoms,patientId,
+        DateTime.fromMillisecondsSinceEpoch(0),_clock().add(const Duration(days: 1)));
     final list = <SymptomEntry>[
       for (final r in rows)
         SymptomEntry(
@@ -357,154 +296,53 @@ class LocalFirstApi implements CardioApi {
   AlertItem _alertFromRow(Map<String, Object?> r) => AlertItem(
         id: r['id'] as String,
         patientId: r['patient_id'] as String,
+        deliveryLabel: switch (r['sync_status']) {
+          'synced' => 'Confirmée par le serveur',
+          'failed' => 'Non confirmée · nouvel essai prévu',
+          'syncing' => 'Synchronisation en cours',
+          _ => 'Enregistrée localement · en attente',
+        },
         patientName: (r['patient_name'] as String?) ?? '',
         type: r['type'] as String,
-        severity: Severity.values.asNameMap()[r['severity']] ??
-            Severity.attention,
+        severity:
+            Severity.values.byName(r['severity'] as String),
         bpm: r['bpm'] as int?,
-        durationS: (r['duration_s'] as int?) ?? 0,
+        durationS: r['duration_s'] as int,
         at: _dt(r['occurred_at']),
-        status:
-            AlertStatus.values.asNameMap()[r['status']] ?? AlertStatus.sent,
+        status: AlertStatus.values.byName(r['status'] as String),
         note: r['note'] as String?,
         position: r['position'] as String?,
-        simulated: ((r['simulated'] as int?) ?? 0) == 1,
+        simulated: r['simulated'] == 1 ? true : null,
       );
-
-  /// Réduit le nombre de points pour les graphiques (moyenne par blocs) : une
-  /// mesure toutes les 5 s donne plus de 17 000 points par jour.
-  List<Reading> _downsample(List<Reading> all) {
-    if (all.length <= maxChartPoints) return all;
-    final size = (all.length / maxChartPoints).ceil();
-    final out = <Reading>[];
-    for (var i = 0; i < all.length; i += size) {
-      final end = i + size > all.length ? all.length : i + size;
-      var sum = 0;
-      for (var j = i; j < end; j++) {
-        sum += all[j].bpm;
-      }
-      out.add(Reading(all[i + (end - i) ~/ 2].at, (sum / (end - i)).round()));
-    }
-    return out;
-  }
-
-  // ------------------------------------------------- délégué à l'API d'origine
 
   @override
   Future<DoctorLink> myLink() => inner.myLink();
 
   @override
-  Future<DoctorLink> redeemDoctorCode(String code) =>
-      inner.redeemDoctorCode(code);
-
-  @override
   Future<Thresholds> myThresholds() => inner.myThresholds();
 
   @override
-  Future<DashboardStats> dashboard() async {
-    final stats = await inner.dashboard();
-    patientsFromCache = false;
-    patientsCachedAt = _clock();
-    return stats;
-  }
+  Future<DashboardStats> dashboard() => inner.dashboard();
 
   @override
-  Future<List<Patient>> patients() async {
-    final d = db, u = userId;
-    List<Patient> list;
-    try {
-      list = await inner.patients();
-      patientsFromCache = false;
-      patientsCachedAt = _clock();
-      if (d != null && u != null) {
-        try {
-          await d.cachePut(
-              u, 'patients', encodePatients(list), _ms(_clock()));
-        } catch (_) {}
-      }
-    } catch (_) {
-      // Hors ligne : dernière liste connue pour ce compte, datée.
-      if (d == null || u == null) rethrow;
-      final c = await d.cacheGet(u, 'patients');
-      if (c == null) rethrow;
-      patientsFromCache = true;
-      patientsCachedAt = DateTime.fromMillisecondsSinceEpoch(c.$2);
-      list = decodePatients(c.$1);
-    }
-    if (d != null && u != null) {
-      list = await _applyPendingThresholds(d, u, list);
-    }
-    return list;
-  }
+  Future<List<Patient>> patients() => inner.patients();
 
   @override
   Future<Patient> patient(String id) => inner.patient(id);
 
-  /// Association d'un patient par code d'invitation. Contrairement aux autres
-  /// actions du médecin, le code doit être validé par le serveur (impossible
-  /// de deviner hors ligne le patient réel qui correspond au code) : l'appel
-  /// est donc tenté en ligne d'abord. S'il échoue pour une raison réseau (pas
-  /// pour un code invalide), il est mis en file pour être rejoué
-  /// automatiquement, et [PendingSyncException] est levée pour que l'écran
-  /// l'affiche comme une confirmation, pas une erreur.
   @override
-  Future<Patient> acceptPatientCode(String code) async {
-    try {
-      final p = await inner.acceptPatientCode(code);
-      final d = db, u = userId;
-      if (d != null && u != null) {
-        final c = await d.cacheGet(u, 'patients');
-        if (c != null) {
-          final list = decodePatients(c.$1);
-          if (!list.any((x) => x.id == p.id)) {
-            await d.cachePut(
-                u, 'patients', encodePatients([...list, p]), c.$2);
-          }
-        }
-      }
-      return p;
-    } catch (e) {
-      if (!_isNetworkError(e)) rethrow;
-      await _enqueueDoctorOp('doctor.patient.accept', {'code': code});
-      _sync?.trigger();
-      throw const PendingSyncException(
-          "Pas de connexion : le code a été enregistré et sera traité "
-          'automatiquement dès que vous serez de nouveau en ligne.');
-    }
-  }
+  Future<Patient> acceptPatientCode(String code) => inner.acceptPatientCode(code);
 
-  /// Toujours écrit en file d'abord (optimiste) : le médecin voit le
-  /// changement tout de suite, avec ou sans Internet. `alerts()`/`patients()`
-  /// superposent cette file sur toute lecture tant qu'elle n'est pas
-  /// confirmée par le serveur (`_applyPendingThresholds`/`_applyPendingAlertEdits`),
-  /// donc aucune autre écriture locale n'est nécessaire ici.
   @override
-  Future<void> setThresholds(String patientId, Thresholds t) async {
-    if (db == null || userId == null) {
-      return inner.setThresholds(patientId, t);
-    }
-    await _enqueueDoctorOp('doctor.thresholds.set', {
-      'patientId': patientId,
-      'low': t.low,
-      'high': t.high,
-      'minDurationS': t.minDurationS,
-    });
-    _changes.add(null);
-    _sync?.trigger();
-  }
+  Future<void> setThresholds(String patientId, Thresholds thresholds) =>
+      inner.setThresholds(patientId, thresholds);
 
-  /// Toujours écrit en file d'abord (optimiste) : voir [setThresholds].
   @override
-  Future<void> updateAlert(String id, {AlertStatus? status, String? note}) async {
-    if (db == null || userId == null) {
-      return inner.updateAlert(id, status: status, note: note);
-    }
-    await _enqueueDoctorOp('doctor.alert.update', {
-      'id': id,
-      if (status != null) 'status': status.name,
-      if (note != null) 'note': note,
-    });
-    _changes.add(null);
-    _sync?.trigger();
+  Future<void> updateAlert(String id, {AlertStatus? status, String? note}) =>
+      inner.updateAlert(id, status: status, note: note);
+
+  Future<void> editDoctorAlert(AlertItem alert,
+      {AlertStatus? status, bool setNote = false, String? note}) {
+    return inner.editDoctorAlert(alert, status: status, setNote: setNote, note: note);
   }
 }

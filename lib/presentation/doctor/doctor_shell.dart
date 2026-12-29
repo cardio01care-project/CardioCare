@@ -19,9 +19,9 @@ class DoctorShellState extends State<DoctorShell> {
   @override
   Widget build(BuildContext context) => GScaffold(
         body: IndexedStack(index: _i, children: [
-          DashboardScreen(onNavigate: go),
+          TickerMode(enabled: _i == 0, child: DashboardScreen(onNavigate: go)),
           const PatientsScreen(),
-          const AlertsScreen(),
+          TickerMode(enabled: _i == 2, child: const AlertsScreen()),
           const ReportsTab(),
           const DoctorProfileScreen(),
         ]),

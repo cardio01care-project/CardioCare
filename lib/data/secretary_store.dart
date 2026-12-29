@@ -1,23 +1,12 @@
-import 'dart:convert';
-import 'dart:math';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:uuid/uuid.dart';
 
 import 'local/local_db.dart';
-import 'local/local_store.dart';
+import 'local/authorized_reads.dart';
+import 'models.dart';
 
-/// Données de l'espace « Assistant médical » : liste des patients, demandes
-/// d'association, suivi administratif des alertes. Aucune donnée médicale.
-///
-/// Avec une base locale ([db]) : tout est enregistré dans SQLite (par
-/// compte), et chaque action est aussi ajoutée à la file `sync_queue`
-/// (« opérations en attente de synchronisation ») pour être envoyée au
-/// serveur dès que son endpoint existe. Le mot de passe d'un nouveau
-/// patient n'est jamais conservé ici.
-///
-/// Sans base (tests) : tout reste en mémoire.
-
+/// Administrative data from Supabase and its authorized read cache.
 enum PatientState { associated, pending }
 
 enum RequestState { pending, accepted, refused }
@@ -29,6 +18,8 @@ class SecPatient {
   SecPatient(this.id, this.name, this.contact, this.doctor, this.state,
       {this.age,
       this.sex,
+      this.requestId,
+      this.onboardingStatus,
       this.conditions = const [],
       this.code,
       this.codeExpiresAt,
@@ -37,6 +28,7 @@ class SecPatient {
 
   /// [contact] = l'e-mail du patient (même identifiant que l'inscription).
   final String id, name, contact, doctor;
+  final String? requestId, onboardingStatus;
   final int? age;
   final String? sex;
   final List<String> conditions;
@@ -48,11 +40,16 @@ class SecPatient {
 
 class AssocRequest {
   AssocRequest(this.id, this.patientName, this.doctor, this.date,
-      {this.state = RequestState.pending, int? createdAt})
+      {this.state = RequestState.pending, this.patientId,
+      this.identityVerified = false, this.awaitingAssociationRequest = false,
+      int? createdAt})
       : createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch;
   final String id, patientName, doctor;
   final DateTime date;
   final int createdAt;
+  final String? patientId;
+  final bool identityVerified;
+  final bool awaitingAssociationRequest;
   RequestState state;
 }
 
@@ -68,298 +65,329 @@ class AdminAlert {
 }
 
 class SecretaryStore extends ChangeNotifier {
-  SecretaryStore(
-      {this.db, this.userId = 'local', this.seedDemo = false, Uuid? uuid})
-      : _uuid = uuid ?? const Uuid() {
-    // Sans base : données d'exemple immédiates (aperçu / tests).
-    if (db == null && seedDemo) _seed();
-  }
+  SecretaryStore({required this.userId, this.db});
 
-  final LocalDb? db;
-
-  /// Compte de la secrétaire : toutes ses lignes locales portent ce `user_id`.
   final String userId;
-
-  /// Données d'exemple (debug uniquement), semées une seule fois.
-  final bool seedDemo;
-  final Uuid _uuid;
+  final LocalDb? db;
 
   final patients = <SecPatient>[];
   final requests = <AssocRequest>[];
+  int get pendingRequests =>
+      requests.where((request) => request.state == RequestState.pending).length;
   final alerts = <AdminAlert>[];
   bool loaded = false;
 
-  static int _now() => DateTime.now().millisecondsSinceEpoch;
+  bool officialMode = false;
+  String officialStatus = 'Chargement des patients...';
 
-  // ----------------------------------------------------------- chargement
+  bool _disposed = false;
+  Future<void>? _patientPull;
+  Timer? _patientTimer;
+  int _patientEpoch = 0;
 
-  /// Lit la base locale (hors ligne, instantané). À appeler une fois.
-  Future<void> load() async {
-    final d = db;
-    if (d == null) {
-      loaded = true;
-      notifyListeners();
-      return;
+  late AuthorizedReads _reads;
+  bool Function()? _currentSecretary;
+  bool Function()? _offlineSecretary;
+  Future<Object?> Function()? _fetchPatients;
+
+  bool get _current => !_disposed && (_currentSecretary?.call() ?? false);
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _patientTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  List<SecPatient> _decodeOfficialPatients(Object? raw) {
+    if (raw is! List) {
+      throw const FormatException('Liste serveur invalide');
     }
-    try {
-      var p = await d.secList(SecTable.patients, userId);
-      var r = await d.secList(SecTable.requests, userId);
-      var a = await d.secList(SecTable.alerts, userId);
-      if (p.isEmpty &&
-          r.isEmpty &&
-          a.isEmpty &&
-          seedDemo &&
-          await d.cacheGet(userId, 'sec:seeded') == null) {
-        _seed();
-        for (final x in patients) {
-          await _savePatient(x);
-        }
-        for (final x in requests) {
-          await _saveRequest(x);
-        }
-        for (final x in alerts) {
-          await _saveAlert(x);
-        }
-        await d.cachePut(userId, 'sec:seeded', '1', _now());
-      } else {
-        patients
-          ..clear()
-          ..addAll(p.map(_patientFromRow));
-        requests
-          ..clear()
-          ..addAll(r.map(_requestFromRow));
-        alerts
-          ..clear()
-          ..addAll(a.map(_alertFromRow));
+
+    final result = <SecPatient>[];
+    final ids = <String>{};
+
+    for (final row in raw) {
+      if (row is! Map) {
+        throw const FormatException('Patient invalide');
       }
-    } catch (e) {
-      debugPrint('SecretaryStore.load : $e');
+
+      final id = row['patient_id'];
+      final name = row['full_name'];
+      final email = row['email'];
+      final status = row['onboarding_status'];
+
+      if (id is! String ||
+          !RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id) ||
+          !ids.add(id) ||
+          name is! String ||
+          email is! String ||
+          !const [
+            'active',
+            'activated',
+            'inactive',
+            'expired',
+            'approved',
+            'verified',
+            'pending_identity',
+          ].contains(status)) {
+        throw const FormatException('Patient serveur invalide');
+      }
+
+      result.add(SecPatient(
+        id,
+        name,
+        email,
+        'Médecin rattaché',
+        status == 'active' ? PatientState.associated : PatientState.pending,
+        requestId: row['request_id'] as String?,
+        onboardingStatus: status as String,
+      ));
     }
+
+    return result;
+  }
+
+  Future<Object?> Function()? _fetchRequests;
+  Future<void> Function(String)? _approveRequest;
+
+  bool _requestsBusy = false;
+  bool _requestsFresh = false;
+  String requestsStatus = 'Chargement des demandes...';
+
+  bool get canApproveOfficial =>
+      officialMode &&
+      _current &&
+      !_requestsBusy &&
+      _requestsFresh &&
+      _offlineSecretary?.call() == false &&
+      _approveRequest != null;
+
+  // Only the creator receives a request_id. Legacy requests omit patient_id.
+  bool ownsPendingRequest(AssocRequest request) =>
+      request.state == RequestState.pending &&
+      patients.any((p) =>
+          p.state == PatientState.pending &&
+          p.requestId == request.id &&
+          (request.patientId == null || request.patientId == p.id));
+
+  List<AssocRequest> _decodeOfficialRequests(Object? raw) {
+    if (raw is! List) throw const FormatException('Demandes invalides');
+    final ids = <String>{};
+    return raw.map<AssocRequest>((row) {
+      if (row is! Map) throw const FormatException('Demande invalide');
+      final id = row['request_id'];
+      final name = row['patient_name'];
+      final date = row['verified_at'];
+      final status = row['status'];
+      if (id is! String ||
+          !RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$')
+              .hasMatch(id) ||
+          !ids.add(id) ||
+          name is! String ||
+          date is! String ||
+          !const ['pending', 'accepted'].contains(status)) {
+        throw const FormatException('Demande serveur invalide');
+      }
+      return AssocRequest(
+        id,
+        name,
+        'Médecin rattaché',
+        DateTime.parse(date),
+        patientId: row['patient_id'] as String?,
+        identityVerified: row['identity_verified'] == true,
+        awaitingAssociationRequest:
+            row['patient_id'] != null && row['identity_verified'] == null,
+        state:
+            status == 'accepted' ? RequestState.accepted : RequestState.pending,
+      );
+    }).toList();
+  }
+
+  Future<void> refreshOfficialRequests() async {
+    if (!_current || _requestsBusy || _fetchRequests == null) return;
+    _requestsBusy = true;
+    _requestsFresh = false;
+    try {
+      final list = await _reads.transaction(() async {
+        _reads.check(Role.secretary);
+        final raw = await _reads.read('requests', () async => (await _fetchRequests!()) as Object);
+        return _decodeOfficialRequests(raw);
+      });
+      if (!_current) return;
+      requests
+        ..clear()
+        ..addAll(list);
+      requestsStatus = _reads.offline() ? 'Hors ligne • Dernières demandes synchronisées' : '${list.length} demande(s) synchronisée(s).';
+      _requestsFresh = !_reads.offline();
+    } catch (_) {
+      if (_current) {
+        requests.clear();
+        requestsStatus = 'Synchronisation des demandes indisponible.';
+      }
+    } finally {
+      _requestsBusy = false;
+      if (_current) notifyListeners();
+    }
+  }
+
+  Future<bool> approveOfficialRequest(AssocRequest r) async {
+    if (!canApproveOfficial ||
+        !ownsPendingRequest(r) ||
+        !requests.contains(r)) {
+      return false;
+    }
+
+    _requestsBusy = true;
+    _requestsFresh = false;
+    notifyListeners();
+    var confirmed = false;
+    try {
+      await _approveRequest!(r.id);
+      confirmed = true;
+    } catch (_) {
+      // Une réponse perdue ne signifie pas un refus serveur.
+    } finally {
+      _requestsBusy = false;
+      if (_current) {
+        requests.clear();
+        requestsStatus = confirmed
+            ? 'Approbation confirmée. Actualisation...'
+            : 'Approbation non confirmée. Actualisation...';
+        notifyListeners();
+      }
+    }
+    if (confirmed) {
+      await refreshAfterAssociation();
+    } else if (_current) {
+      await refreshOfficialRequests();
+    }
+    return confirmed && _current;
+  }
+
+  Future<void> refreshAfterAssociation() async {
+    if (!_current) return;
+    // A poll started before confirmation cannot supply the new badge.
+    _patientEpoch++;
+    _requestsFresh = false;
+    notifyListeners();
+    await refreshOfficialPatients();
+    await refreshOfficialRequests();
+  }
+
+  Future<void> startOfficialPatients({
+    required AuthorizedReads reads,
+    required bool Function() current,
+    required bool Function() offline,
+    required Future<Object?> Function() fetch,
+    Future<Object?> Function()? fetchRequests,
+    Future<void> Function(String)? approveRequest,
+  }) async {
+    if (_disposed || officialMode) return;
+
+    officialMode = true;
+    _currentSecretary = current;
+    _offlineSecretary = offline;
+    _fetchPatients = fetch;
+    _fetchRequests = fetchRequests;
+    _approveRequest = approveRequest;
+    if (reads.user != userId || reads.role != Role.secretary) throw StateError('Accès refusé');
+    _reads = reads;
     loaded = true;
-    notifyListeners();
+
+    if (!_current) return;
+
+    await refreshOfficialPatients();
+    await refreshOfficialRequests();
+
+    if (!_current) return;
+
+    _patientTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        unawaited(refreshOfficialPatients());
+        unawaited(refreshOfficialRequests());
+      },
+    );
   }
 
-  void _seed() {
-    final now = DateTime.now();
-    final t = _now();
-    patients
-      ..clear()
-      ..addAll([
-        SecPatient('P1', 'Camille Martin', 'camille@mail.fr', 'Dr Bennani',
-            PatientState.associated,
-            createdAt: t),
-        SecPatient('P2', 'Yassine El Idrissi', 'yassine@mail.fr',
-            'Dr Bennani', PatientState.associated,
-            createdAt: t + 1),
-        SecPatient('P3', 'Salma Alaoui', 'salma@mail.fr', 'Dr Bennani',
-            PatientState.pending,
-            code: 'INV-4K9TZ',
-            codeExpiresAt: now.add(const Duration(days: 5)),
-            createdAt: t + 2),
-      ]);
-    requests
-      ..clear()
-      ..addAll([
-        AssocRequest('R1', 'Nadia Berrada', 'Dr Bennani',
-            now.subtract(const Duration(hours: 3)),
-            createdAt: t),
-        AssocRequest('R2', 'Omar Tazi', 'Dr Bennani',
-            now.subtract(const Duration(days: 1)),
-            createdAt: t + 1),
-      ]);
-    alerts
-      ..clear()
-      ..addAll([
-        AdminAlert('A1', 'Camille Martin', 'Alerte critique : rythme élevé',
-            true, now.subtract(const Duration(minutes: 20)),
-            createdAt: t),
-        AdminAlert('A2', 'Yassine El Idrissi', 'Alerte : rythme bas', false,
-            now.subtract(const Duration(hours: 2)),
-            followUp: FollowUp.sent, createdAt: t + 1),
-        AdminAlert('A3', 'Camille Martin', 'Alerte : rythme élevé', false,
-            now.subtract(const Duration(days: 1)),
-            followUp: FollowUp.handled, createdAt: t + 2),
-      ]);
+  Future<void> refreshOfficialPatients() {
+    if (!_current) return Future.value();
+    return _patientPull ??= _loadOfficialPatients();
   }
 
-  // ------------------------------------------------------ lignes ↔ modèles
+  Future<void> _loadOfficialPatients() async {
+    final epoch = _patientEpoch;
 
-  SecPatient _patientFromRow(Map<String, Object?> r) => SecPatient(
-        r['id'] as String,
-        r['name'] as String,
-        (r['contact'] as String?) ?? '',
-        (r['doctor'] as String?) ?? '',
-        PatientState.values.asNameMap()[r['state']] ?? PatientState.pending,
-        age: r['age'] as int?,
-        sex: r['sex'] as String?,
-        conditions:
-            List<String>.from(jsonDecode((r['conditions'] as String?) ?? '[]') as List),
-        code: r['code'] as String?,
-        codeExpiresAt: r['code_expires_at'] == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(r['code_expires_at'] as int),
-        createdAt: r['created_at'] as int,
+    try {
+      final incoming = await _reads.transaction(() async {
+        _reads.check(Role.secretary);
+        final raw = await _reads.read('patients', () async => (await _fetchPatients!()) as Object);
+        return _decodeOfficialPatients(raw);
+      });
+      if (!_current || epoch != _patientEpoch) return;
+      patients
+        ..clear()
+        ..addAll(incoming);
+
+      officialStatus = _reads.offline() ? 'Hors ligne • Dernière liste synchronisée' : '${incoming.length} patient(s) synchronisé(s).';
+
+      debugPrint(
+        'CC_SYNC patients=${incoming.length}',
       );
-
-  AssocRequest _requestFromRow(Map<String, Object?> r) => AssocRequest(
-        r['id'] as String,
-        r['patient_name'] as String,
-        (r['doctor'] as String?) ?? '',
-        DateTime.fromMillisecondsSinceEpoch(r['requested_at'] as int),
-        state: RequestState.values.asNameMap()[r['state']] ??
-            RequestState.pending,
-        createdAt: r['created_at'] as int,
-      );
-
-  AdminAlert _alertFromRow(Map<String, Object?> r) => AdminAlert(
-        r['id'] as String,
-        r['patient_name'] as String,
-        r['title'] as String,
-        ((r['critical'] as int?) ?? 0) == 1,
-        DateTime.fromMillisecondsSinceEpoch(r['occurred_at'] as int),
-        followUp:
-            FollowUp.values.asNameMap()[r['follow_up']] ?? FollowUp.toFollow,
-        createdAt: r['created_at'] as int,
-      );
-
-  Future<void> _savePatient(SecPatient p) => db!.secPut(SecTable.patients, {
-        'id': p.id,
-        'user_id': userId,
-        'name': p.name,
-        'contact': p.contact,
-        'doctor': p.doctor,
-        'state': p.state.name,
-        'age': p.age,
-        'sex': p.sex,
-        'conditions': jsonEncode(p.conditions),
-        'code': p.code,
-        'code_expires_at': p.codeExpiresAt?.millisecondsSinceEpoch,
-        'created_at': p.createdAt,
-        'updated_at': _now(),
-        'sync_status': SyncStatus.pending.name,
-      });
-
-  Future<void> _saveRequest(AssocRequest r) =>
-      db!.secPut(SecTable.requests, {
-        'id': r.id,
-        'user_id': userId,
-        'patient_name': r.patientName,
-        'doctor': r.doctor,
-        'requested_at': r.date.millisecondsSinceEpoch,
-        'state': r.state.name,
-        'created_at': r.createdAt,
-        'updated_at': _now(),
-        'sync_status': SyncStatus.pending.name,
-      });
-
-  Future<void> _saveAlert(AdminAlert a) => db!.secPut(SecTable.alerts, {
-        'id': a.id,
-        'user_id': userId,
-        'patient_name': a.patientName,
-        'title': a.title,
-        'critical': a.critical ? 1 : 0,
-        'occurred_at': a.date.millisecondsSinceEpoch,
-        'follow_up': a.followUp.name,
-        'created_at': a.createdAt,
-        'updated_at': _now(),
-        'sync_status': SyncStatus.pending.name,
-      });
-
-  /// Ajoute l'opération à la file d'envoi (jamais de mot de passe dedans).
-  Future<void> _enqueue(String kind, Map<String, Object?> payload) =>
-      db!.queuePut({
-        'id': _uuid.v4(),
-        'user_id': userId,
-        'kind': kind,
-        'payload': jsonEncode(payload),
-        'attempts': 0,
-        'last_error': null,
-        'next_retry_at': 0,
-        'created_at': _now(),
-      });
-
-  /// Écriture locale sans bloquer l'interface ; une erreur est journalisée.
-  void _persist(Future<void> Function() job) {
-    if (db == null) return;
-    job().catchError((Object e) => debugPrint('SecretaryStore : $e'));
+    } catch (_) {
+      if (_current && epoch == _patientEpoch) {
+        patients.clear();
+        officialStatus = 'Synchronisation indisponible.';
+        debugPrint('CC_SYNC patients_error');
+      }
+    } finally {
+      _patientPull = null;
+      if (_current) {
+        notifyListeners();
+        // Wait for a fresh snapshot after a creation or association mid-poll.
+        if (epoch != _patientEpoch) await refreshOfficialPatients();
+      }
+    }
   }
 
-  // ---------------------------------------------------------- statistiques
+  /// Cache administratif d'un compte déjà confirmé par le serveur.
+  /// Aucun CIN, code, mot de passe ni opération de création en file.
+  Future<void> rememberCreatedPatient({
+    required String id,
+    String? requestId,
+    required String name,
+    required String email,
+    required bool Function() stillCurrent,
+  }) async {
+    if (!officialMode || !loaded || !stillCurrent()) {
+      throw StateError('Cache administratif indisponible.');
+    }
 
-  int get associatedCount =>
-      patients.where((p) => p.state == PatientState.associated).length;
-  int get pendingRequests =>
-      requests.where((r) => r.state == RequestState.pending).length;
-  int get alertsToFollow =>
-      alerts.where((a) => a.followUp == FollowUp.toFollow).length;
-
-  static String newCode() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final r = Random.secure();
-    return 'INV-${List.generate(5, (_) => chars[r.nextInt(chars.length)]).join()}';
-  }
-
-  // --------------------------------------------------------------- actions
-
-  /// Crée un compte patient (en attente). Mêmes informations que
-  /// l'inscription du patient. Le code d'invitation n'est PAS généré ici :
-  /// la secrétaire le génère elle-même ([generateCode]).
-  SecPatient createPatient(
-      {required String name,
-      required String email,
-      required int age,
-      required String sex,
-      List<String> conditions = const [],
-      String doctor = 'Dr Bennani'}) {
-    final p = SecPatient(_uuid.v4(), name, email, doctor, PatientState.pending,
-        age: age, sex: sex, conditions: conditions);
+    final p = SecPatient(
+      id,
+      name,
+      email,
+      'Médecin rattaché',
+      PatientState.pending,
+      requestId: requestId,
+      onboardingStatus: 'pending_identity',
+    );
+    _patientEpoch++;
+    _patientEpoch++;
+    if (!stillCurrent()) return;
+    patients.removeWhere((existing) => existing.id == id);
     patients.add(p);
-    _persist(() async {
-      await _savePatient(p);
-      await _enqueue('sec.patient.create', {
-        'id': p.id,
-        'name': name,
-        'email': email,
-        'age': age,
-        'sex': sex,
-        'conditions': conditions,
-        'doctor': doctor,
-      });
-    });
     notifyListeners();
-    return p;
+
+    if (officialMode) {
+      unawaited(refreshOfficialPatients());
+    }
   }
 
-  /// Génère (ou régénère) le code d'invitation, valable 7 jours.
-  void generateCode(SecPatient p) {
-    p.code = newCode();
-    p.codeExpiresAt = DateTime.now().add(const Duration(days: 7));
-    _persist(() async {
-      await _savePatient(p);
-      await _enqueue('sec.code.generate', {
-        'patient_id': p.id,
-        'code': p.code,
-        'expires_at': p.codeExpiresAt!.millisecondsSinceEpoch,
-      });
-    });
-    notifyListeners();
-  }
-
-  void answer(AssocRequest r, bool accept) {
-    r.state = accept ? RequestState.accepted : RequestState.refused;
-    _persist(() async {
-      await _saveRequest(r);
-      await _enqueue('sec.request.answer', {'id': r.id, 'accept': accept});
-    });
-    notifyListeners();
-  }
-
-  void setFollowUp(AdminAlert a, FollowUp f) {
-    a.followUp = f;
-    _persist(() async {
-      await _saveAlert(a);
-      await _enqueue('sec.alert.followup', {'id': a.id, 'follow_up': f.name});
-    });
-    notifyListeners();
-  }
 }

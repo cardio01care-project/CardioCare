@@ -5,7 +5,6 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/api.dart';
 import '../../data/models.dart';
-import 'link_patient_screen.dart';
 import 'patient_detail_screen.dart';
 
 class PatientsScreen extends StatefulWidget {
@@ -28,14 +27,11 @@ class _PatientsScreenState extends State<PatientsScreen> {
         int n(Severity? s) => s == null ? all.length : all.where((p) => p.status == s).length;
         final list = all.where((p) => (_f == null || p.status == _f) && p.name.toLowerCase().contains(_q.toLowerCase())).toList();
         return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
-          Row(children: [
-            const Expanded(child: Text('Mes patients', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900))),
-            IconButton.filledTonal(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LinkPatientScreen())), icon: const Icon(Icons.person_add_alt_1_rounded)),
-          ]),
+          const Text('Mes patients', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
           const SizedBox(height: 10),
           TextField(onChanged: (v) => setState(() => _q = v), decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Rechercher un patient…')),
           const SizedBox(height: 10),
-          SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+          if (all.any((p) => p.status != null)) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
             for (final e in <(String, Severity?)>[('Tous', null), ('Normal', Severity.normal), ('Attention', Severity.attention), ('Critique', Severity.critical)])
               Padding(padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text('${e.$1} (${n(e.$2)})'), selected: _f == e.$2, onSelected: (_) => setState(() => _f = e.$2))),
           ])),
@@ -48,9 +44,16 @@ class _PatientsScreenState extends State<PatientsScreen> {
                 Avatar(p.name, radius: 22), const SizedBox(width: 12),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(p.name, style: const TextStyle(fontWeight: FontWeight.w800)),
-                  Text(p.lastBpm == null ? 'Aucune mesure' : '${p.lastBpm} BPM • ${fmtAgo(p.lastAt!)}', style: const TextStyle(fontSize: 12, color: C.muted)),
+                  if (p.age == null)
+                    const Text('Profil à compléter')
+                  else ...[
+                    Text('${p.age} ans • ${p.sex} • ${p.phone ?? "Non renseigné"}'),
+                    Text('Maladies connues : ${p.conditions.join(', ')}',
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ],
+                  Text(p.lastBpm == null || p.lastAt == null ? 'Dernière mesure non disponible' : '${p.lastBpm} BPM • ${fmtAgo(p.lastAt!)}', style: const TextStyle(fontSize: 12, color: C.muted)),
                 ])),
-                SevPill(p.status), const Icon(Icons.chevron_right_rounded, color: C.muted),
+                if (p.status != null) SevPill(p.status!), const Icon(Icons.chevron_right_rounded, color: C.muted),
               ]),
             ),
           if (list.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('Aucun patient.', style: TextStyle(color: C.muted)))),

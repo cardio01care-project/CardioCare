@@ -15,6 +15,9 @@ analyzer:
     - web/**
     - macos/**
     - linux/**
+    # Copies d'audit hors du package, avec les imports de leur emplacement d'origine.
+    - patient_review_files/**
+    - .codex-audit-backups/**
 include: package:flutter_lints/flutter.yaml
 
 linter:

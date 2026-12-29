@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import '../../state/app_state.dart';
 import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../data/api.dart';
+import '../../data/local/authorized_reads.dart' show transportFailure;
+import '../../domain/doctor_alerts_controller.dart';
 import '../../data/models.dart';
+import '../../data/repositories/local_first_api.dart';
+import 'doctor_alerts_view.dart';
 
 class AlertDetailScreen extends StatefulWidget {
   const AlertDetailScreen({super.key, required this.alertId});
@@ -16,30 +22,72 @@ class AlertDetailScreen extends StatefulWidget {
 class _AlertDetailScreenState extends State<AlertDetailScreen> {
   final _note = TextEditingController();
   late final CardioApi _api = context.read<CardioApi>();
-  bool _noteInit = false;
+  bool _saving = false;
+  AlertItem? _noteBase;
 
   @override
-  void initState() {
-    super.initState();
-    // Ouvrir l'alerte la marque « vue » (accusé de réception).
-    _api.alerts().then((l) {
-      final a = l.where((x) => x.id == widget.alertId).firstOrNull;
-      if (a != null && a.status == AlertStatus.sent) _api.updateAlert(a.id, status: AlertStatus.seen);
-    });
+  void dispose() {
+    _note.dispose();
+    super.dispose();
   }
 
-  Future<void> _set(AlertStatus s) async {
-    await _api.updateAlert(widget.alertId, status: s, note: _note.text.trim().isEmpty ? null : _note.text.trim());
+  Future<void> _edit(AlertItem alert, {AlertStatus? status, bool setNote = false}) async {
+    final api = _api;
+    final offline = context.read<AppState>().isOfflineAuthorized;
+    if (_saving || api is! LocalFirstApi || (offline && !setNote)) return;
+    final feed = context.read<DoctorAlertsController>();
+    final text = _note.text.trim();
+    final note = setNote && text.isNotEmpty ? text : null;
+    setState(() => _saving = true);
+    try {
+      if (offline) {
+        await feed.queueNote(alert, note);
+      } else {
+        try {
+          await api.editDoctorAlert(alert, status: status, setNote: setNote, note: note);
+          if (setNote) await feed.discardNote(alert.id);
+        } catch (e) {
+          if (!setNote || !transportFailure(e)) rethrow;
+          await feed.queueNote(alert, note);
+        }
+      }
+      if (mounted && setNote) {
+        _note.text = note ?? '';
+        _noteBase = null;
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is PostgrestException && error.code == '40001'
+          ? 'Cette alerte a changé. Rouvrez-la avant de réessayer.'
+          : 'Modification non confirmée. Vérifiez votre connexion ou vos droits.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
-  Widget build(BuildContext context) => GScaffold(
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    return GScaffold(
         title: "Détail de l'alerte",
-        body: AsyncView<AlertItem>(
-          refreshOn: _api.changes,
-          load: () async => (await _api.alerts()).firstWhere((x) => x.id == widget.alertId),
-          builder: (c, a) {
-            if (!_noteInit) { _note.text = a.note ?? ''; _noteInit = true; }
+        body: DoctorAlertsView(
+          builder: (c, data) {
+              final a = data.alerts.where((x) => x.id == widget.alertId).firstOrNull;
+              if (a == null) return const Center(child: Text('Alerte indisponible.'));
+              final base = _noteBase;
+              if (base == null || _note.text == (base.note ?? '')) {
+                if (_note.text != (a.note ?? '')) _note.text = a.note ?? '';
+                _noteBase = a;
+              } else if (a.note == base.note) {
+                // A status-only refresh does not invalidate a draft note.
+                _noteBase = a;
+              }
+            final canEdit = !_saving && state.user?.role == Role.doctor &&
+                (a.syncRevision ?? 0) > 0 && _api is LocalFirstApi;
+            final canChangeStatus = canEdit && !state.isOfflineAuthorized;
+            final feed = context.watch<DoctorAlertsController>();
+            final pending = feed.pendingNotes[a.id];
             final step = switch (a.status) { AlertStatus.sent => 0, AlertStatus.seen => 1, AlertStatus.inProgress => 1, AlertStatus.handled => 2 };
             return ListView(padding: const EdgeInsets.all(16), children: [
               Row(children: [
@@ -56,7 +104,7 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 _row(Icons.favorite_rounded, 'BPM', a.bpm == null ? '--' : '${a.bpm} BPM'), const Divider(),
                 _row(Icons.timer_outlined, 'Durée', a.durationS > 0 ? fmtDuration(a.durationS) : 'Immédiate'), const Divider(),
                 _row(Icons.event_outlined, 'Date', fmtAgo(a.at)),
-                if (a.simulated) ...[const Divider(), _row(Icons.science_outlined, 'Source', 'Simulation')],
+                const Divider(), _row(Icons.science_outlined, 'Source', a.source.label),
                 if (a.position != null) ...[const Divider(), _row(Icons.place_outlined, 'Position (GPS)', a.position!)],
               ])),
               const SectionLabel('Progression du traitement'),
@@ -65,23 +113,56 @@ class _AlertDetailScreenState extends State<AlertDetailScreen> {
                 _Step('Vue', step >= 1, step > 1), _Line(step > 1),
                 _Step('Traitée', step >= 2, false),
               ])),
-              const SectionLabel('Ajouter une note (facultatif)'),
-              TextField(controller: _note, maxLines: 3, decoration: const InputDecoration(hintText: 'Ex. : patient contacté, état stabilisé…')),
-              const SizedBox(height: 14),
-              Row(children: [
-                Expanded(child: OutlinedButton(onPressed: a.status == AlertStatus.sent ? () => _set(AlertStatus.seen) : null, child: const Text('Marquer comme vue'))),
-                const SizedBox(width: 10),
-                Expanded(child: FilledButton.icon(
+                const SectionLabel('Note'),
+                TextField(
+                  controller: _note,
+                  enabled: canEdit,
+                  maxLines: 3,
+                ),
+                TextButton(
+                  onPressed: canEdit
+                      ? () => _edit(_noteBase ?? a, setNote: true) : null,
+                  child: const Text('Enregistrer la note'),
+                ),
+                if (state.isOfflineAuthorized)
+                  const Text('Hors ligne : la note sera envoyée au retour de la connexion. Statut modifiable en ligne uniquement.'),
+                if (pending != null) AppCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(pending['conflict'] == true
+                      ? 'Non envoyée : la note a changé sur le serveur.'
+                      : 'En attente d’envoi (pas encore reçue)',
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  Text((pending['note'] as String?) ?? '(effacer la note)'),
+                  if (pending['conflict'] == true) ...[
+                    Text('Note du serveur : ${a.note ?? '(vide)'}'),
+                    TextButton(onPressed: () => feed.overwriteNote(a), child: const Text('Envoyer la mienne')),
+                  ],
+                  TextButton(onPressed: () => feed.discardNote(a.id), child: const Text('Supprimer')),
+                ])),
+                Row(children: [
+                  Expanded(child: OutlinedButton(
+                    onPressed: canChangeStatus && a.status == AlertStatus.sent
+                        ? () => _edit(a, status: AlertStatus.seen) : null,
+                    child: const Text('Marquer comme vue'),
+                  )),
+                  const SizedBox(width: 10),
+                  Expanded(child: FilledButton.icon(
                     icon: const Icon(Icons.check_rounded, size: 18),
-                    onPressed: a.status == AlertStatus.handled ? null : () => _set(AlertStatus.handled),
-                    label: const Text('Marquer traitée', style: TextStyle(fontSize: 14)))),
-              ]),
-              if (a.status == AlertStatus.seen)
-                TextButton(onPressed: () => _set(AlertStatus.inProgress), child: const Text('Passer en « En cours »')),
+                    onPressed: canChangeStatus && a.status != AlertStatus.handled
+                        ? () => _edit(a, status: AlertStatus.handled) : null,
+                    label: const Text('Marquer traitée', style: TextStyle(fontSize: 14)),
+                  )),
+                ]),
+                if (a.status == AlertStatus.seen)
+                  TextButton(
+                    onPressed: canChangeStatus
+                        ? () => _edit(a, status: AlertStatus.inProgress) : null,
+                    child: const Text('Passer en « En cours »'),
+                  ),
             ]);
           },
         ),
       );
+  }
 
   Widget _row(IconData i, String k, String v) => Row(children: [
         Icon(i, size: 20, color: C.muted), const SizedBox(width: 10),

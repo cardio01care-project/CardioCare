@@ -12,7 +12,12 @@ class Bg extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) => Container(
-        decoration: const BoxDecoration(
+        color: Theme.of(context).brightness == Brightness.dark
+            ? Theme.of(context).colorScheme.surface
+            : null,
+        decoration: Theme.of(context).brightness == Brightness.dark
+            ? null
+            : const BoxDecoration(
             gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
                 colors: [Color(0xFFEAEDFF), Color(0xFFFBF3FF), Color(0xFFEFF5FF)])),
         child: child);
@@ -55,7 +60,7 @@ class AppCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         margin: margin,
         decoration: BoxDecoration(
-            color: color ?? Colors.white,
+            color: color ?? Theme.of(context).colorScheme.surface,
             borderRadius: BorderRadius.circular(20),
             border: border == null ? null : Border.all(color: border!),
             boxShadow: [BoxShadow(color: const Color(0xFF3D3A7C).withOpacity(.07), blurRadius: 18, offset: const Offset(0, 6))]),
@@ -232,7 +237,7 @@ class StatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.line)),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Theme.of(context).colorScheme.outlineVariant)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             if (icon != null) ...[Icon(icon, size: 13, color: color), const SizedBox(width: 3)],
@@ -251,7 +256,7 @@ class NumStepper extends StatelessWidget {
   final ValueChanged<int> onChanged;
   @override
   Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.line)),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Theme.of(context).colorScheme.outlineVariant)),
         child: Row(children: [
           IconButton(onPressed: value > min ? () => onChanged(value - 1) : null, icon: const Icon(Icons.remove_circle_outline)),
           Expanded(
@@ -305,7 +310,9 @@ class _AsyncViewState<T> extends State<AsyncView<T>> {
               TextButton(onPressed: () => setState(() => _f = widget.load()), child: const Text('Réessayer')),
             ]));
           }
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
           return widget.builder(c, snap.data as T);
         },
       );

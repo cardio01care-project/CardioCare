@@ -1,3 +1,4 @@
+import '../../../data/auth/password_rules.dart';
 import 'package:flutter/material.dart';
 
 class ChampsNouveauMotDePasse extends StatefulWidget {
@@ -44,9 +45,7 @@ class _ChampsNouveauMotDePasseState extends State<ChampsNouveauMotDePasse> {
                 () => setState(() => _masquerNouveau = !_masquerNouveau),
               ),
             ),
-            validator: (value) => (value ?? '').length < 6
-                ? 'Saisissez au moins 6 caractères.'
-                : null,
+            validator: (value) => passwordError(value ?? ''),
           ),
           const SizedBox(height: 12),
           TextFormField(

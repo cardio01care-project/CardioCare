@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 enum Role { patient, doctor, secretary }
 enum Severity { normal, attention, critical }
 enum AlertStatus { sent, seen, inProgress, handled }
@@ -48,17 +50,19 @@ class DoctorLink {
 
 class Patient {
   final String id, code, name;
-  final int age;
+  final String? phone;
+  final int? age;
   final String sex;
   final List<String> conditions;
-  final Severity status;
+  final Severity? status;
   final int? lastBpm;
   final DateTime? lastAt;
-  final Thresholds thresholds;
-  const Patient({required this.id, required this.code, required this.name, required this.age, required this.sex,
-      this.conditions = const [], this.status = Severity.normal, this.lastBpm, this.lastAt, this.thresholds = const Thresholds()});
-  Patient copyWith({Thresholds? thresholds}) => Patient(id: id, code: code, name: name, age: age, sex: sex,
-      conditions: conditions, status: status, lastBpm: lastBpm, lastAt: lastAt, thresholds: thresholds ?? this.thresholds);
+  final Thresholds? configuredThresholds;
+  Thresholds get thresholds => configuredThresholds ?? (throw StateError('Non disponible'));
+  const Patient({required this.id, required this.code, required this.name, required this.age, required this.sex, this.phone,
+      this.conditions = const [], this.status = Severity.normal, this.lastBpm, this.lastAt, Thresholds? thresholds = const Thresholds()}) : configuredThresholds = thresholds;
+  Patient copyWith({Thresholds? thresholds}) => Patient(id: id, code: code, name: name, age: age, sex: sex, phone: phone,
+      conditions: conditions, status: status, lastBpm: lastBpm, lastAt: lastAt, thresholds: thresholds ?? configuredThresholds);
 }
 
 class AlertItem {
@@ -68,20 +72,38 @@ class AlertItem {
   final int durationS;
   final DateTime at;
   final AlertStatus status;
+  final String? deliveryLabel;
   final String? note, position;
-  final bool simulated;
+  final bool? simulated;
+  final int? syncRevision;
+  Provenance get source => simulated == null ? Provenance.unknown :
+      simulated! ? Provenance.simulated : Provenance.real;
   const AlertItem({required this.id, required this.patientId, required this.patientName, required this.type,
       required this.severity, this.bpm, required this.durationS, required this.at, this.status = AlertStatus.sent,
-      this.note, this.position, this.simulated = false});
+      this.deliveryLabel, this.note, this.position, this.simulated,
+      this.syncRevision});
   AlertItem copyWith({AlertStatus? status, String? note}) => AlertItem(id: id, patientId: patientId, patientName: patientName,
       type: type, severity: severity, bpm: bpm, durationS: durationS, at: at, status: status ?? this.status,
-      note: note ?? this.note, position: position, simulated: simulated);
+      deliveryLabel: deliveryLabel, note: note ?? this.note, position: position,
+      simulated: simulated, syncRevision: syncRevision);
+}
+
+enum Provenance {
+  real('Réelle'), simulated('Simulation'), unknown('Source inconnue');
+  const Provenance(this.label);
+  final String label;
 }
 
 class Reading {
   final DateTime at;
   final int bpm;
-  const Reading(this.at, this.bpm);
+  final Provenance source;
+  const Reading(this.at, this.bpm, [this.source = Provenance.unknown]);
+}
+
+class PartialHistory extends UnmodifiableListView<Reading> {
+  final DateTime from, to;
+  PartialHistory(List<Reading> rows,this.from,this.to) : super(rows);
 }
 
 class SymptomEntry {
@@ -93,6 +115,7 @@ class SymptomEntry {
 }
 
 class DashboardStats {
-  final int patients, toTreat, attention;
+  final int patients, toTreat;
+  final int? attention;
   const DashboardStats(this.patients, this.toTreat, this.attention);
 }

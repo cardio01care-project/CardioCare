@@ -1,19 +1,10 @@
 import 'dart:async';
-import 'dart:math';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'models.dart';
 
 enum SourceStatus { idle, connecting, connected, reconnecting }
-enum Scenario { normal, effort, bradycardia, tachycardia }
-
-String scenarioLabel(Scenario s) => switch (s) {
-      Scenario.normal => 'Normal',
-      Scenario.effort => 'Effort',
-      Scenario.bradycardia => 'Bradycardie',
-      Scenario.tachycardia => 'Tachycardie',
-    };
-
 abstract class HeartRateSource {
-  Stream<int> get bpm;
+  Stream<Reading> get readings;
   Stream<SourceStatus> get status;
   bool get isSimulation;
   int? get battery;
@@ -21,59 +12,10 @@ abstract class HeartRateSource {
   Future<void> stop();
 }
 
-class MockHeartRateSource implements HeartRateSource {
-  MockHeartRateSource(Scenario s) : _scenario = s;
-  Scenario _scenario;
-  set scenario(Scenario s) {
-    _scenario = s;
-    _tick = 0;
-  }
-
-  final _bpm = StreamController<int>.broadcast();
-  final _st = StreamController<SourceStatus>.broadcast();
-  final _rnd = Random();
-  Timer? _t;
-  int _tick = 0;
-
-  @override
-  Stream<int> get bpm => _bpm.stream;
-  @override
-  Stream<SourceStatus> get status => _st.stream;
-  @override
-  bool get isSimulation => true;
-  @override
-  int? get battery => null;
-
-  int _value() {
-    final t = _tick++;
-    if (_rnd.nextInt(90) == 0) return 0;
-    final base = switch (_scenario) {
-      Scenario.normal => 72.0,
-      Scenario.effort => 75 + min(60, t * 0.7),
-      Scenario.bradycardia => 42.0,
-      Scenario.tachycardia => 135.0,
-    };
-    return (base + _rnd.nextInt(5) - 2).round();
-  }
-
-  @override
-  Future<void> start() async {
-    _st.add(SourceStatus.connected);
-    _t = Timer.periodic(const Duration(seconds: 1), (_) => _bpm.add(_value()));
-  }
-
-  @override
-  Future<void> stop() async {
-    _t?.cancel();
-    await _bpm.close();
-    await _st.close();
-  }
-}
-
 class BleHeartRateSource implements HeartRateSource {
   BleHeartRateSource(this.device);
   final BluetoothDevice device;
-  final _bpm = StreamController<int>.broadcast();
+  final _readings = StreamController<Reading>.broadcast();
   final _st = StreamController<SourceStatus>.broadcast();
   StreamSubscription<BluetoothConnectionState>? _conn;
   StreamSubscription<List<int>>? _ch;
@@ -81,7 +23,7 @@ class BleHeartRateSource implements HeartRateSource {
   int? _battery;
 
   @override
-  Stream<int> get bpm => _bpm.stream;
+  Stream<Reading> get readings => _readings.stream;
   @override
   Stream<SourceStatus> get status => _st.stream;
   @override
@@ -119,7 +61,8 @@ class BleHeartRateSource implements HeartRateSource {
         for (final c in s.characteristics) {
           if (c.characteristicUuid == Guid('2A37')) {
             await _ch?.cancel();
-            _ch = c.lastValueStream.listen(_parse);
+            // lastValueStream replays the cached BPM on reconnect.
+            _ch = c.onValueReceived.listen(_parse);
             await c.setNotifyValue(true);
             found = true;
           }
@@ -154,9 +97,12 @@ class BleHeartRateSource implements HeartRateSource {
   }
 
   void _parse(List<int> d) {
-    if (d.length < 2 || _bpm.isClosed) return;
-    final v = (d[0] & 1) == 0 ? d[1] : (d.length > 2 ? d[1] | (d[2] << 8) : d[1]);
-    _bpm.add(v);
+    if (d.length < 2 || _readings.isClosed) return;
+    final wide = (d[0] & 1) != 0;
+    if (wide && d.length < 3) return;
+    final v = wide ? d[1] | (d[2] << 8) : d[1];
+    // Standard BLE 0x2A37 has no watch timestamp. Stamp live captures once here.
+    _readings.add(Reading(DateTime.now(), v, Provenance.real));
   }
 
   @override
@@ -167,7 +113,7 @@ class BleHeartRateSource implements HeartRateSource {
     try {
       await device.disconnect();
     } catch (_) {}
-    await _bpm.close();
+    await _readings.close();
     await _st.close();
   }
 }

@@ -4,7 +4,12 @@
 /// - [synced]  : confirmée par le serveur (la copie locale sert de cache).
 /// - [syncing] : envoi en cours (remise à [pending] si l'appli est interrompue).
 /// - [failed]  : un envoi a échoué ; elle sera réessayée (jamais supprimée).
-enum SyncStatus { pending, syncing, synced, failed }
+/// - [quarantined] : conservée localement, incompatible avec le serveur.
+enum SyncStatus { pending, syncing, synced, failed, quarantined }
+
+/// Contrat measurements.bpm de 202612030001_sync_tables.sql.
+/// Ne détermine jamais le déclenchement des alertes médicales.
+bool canUploadBpm(Object? bpm) => bpm is int && bpm >= 20 && bpm <= 300;
 
 /// Tables locales.
 ///
@@ -27,7 +32,7 @@ enum LocalTable {
 
 /// Accès bas niveau à la base locale. L'interface ne connaît ni Flutter ni
 /// l'interface graphique : elle est implémentée par SQLite (téléphone) et par
-/// une version en mémoire (web et tests).
+/// une version en mémoire (démo et tests).
 ///
 /// Chaque ligne est une `Map` dont les clés sont les noms de colonnes. Elle
 /// contient toujours `id` (UUID), `patient_id`, `sync_status`, `created_at`

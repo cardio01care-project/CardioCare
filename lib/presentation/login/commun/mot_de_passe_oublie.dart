@@ -123,7 +123,7 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
     final role = widget.role ??
         (widget.invalidLink ? null : PasswordResetScreen._dernierRole);
     return Theme(
-      data: buildTheme(accentFor(role)),
+      data: buildTheme(accentFor(role), brightness: Theme.of(context).brightness),
       child: GScaffold(
       title: _updated
           ? 'Mot de passe mis à jour'

@@ -22,11 +22,12 @@ class EngineResult {
 
 class AnalysisEngine {
   AnalysisEngine({this.thresholds = const Thresholds(), this.windowSize = 5,
-      this.antiSpam = const Duration(minutes: 2), this.signalLostAfter = const Duration(seconds: 30)});
+      this.antiSpam = const Duration(minutes: 2)});
 
+  static const signalLostAfter = Duration(seconds: 30);
   Thresholds thresholds;
   final int windowSize;
-  final Duration antiSpam, signalLostAfter;
+  final Duration antiSpam;
   final Queue<int> _w = Queue<int>();
   DateTime? _lastValid, _breachStart;
   String? _breachType;
@@ -35,6 +36,13 @@ class AnalysisEngine {
   final Map<String, DateTime> _lastAlert = {};
 
   static bool isValid(int bpm) => bpm > 0 && bpm <= 250; // F17
+
+  DateTime? get lastMeasurementAt => _lastValid;
+
+  bool signalLost(DateTime now) {
+    final last = _lastValid;
+    return last != null && now.difference(last) >= signalLostAfter;
+  }
 
   void reset() {
     _w.clear();
@@ -53,15 +61,22 @@ class AnalysisEngine {
     return true;
   }
 
-  EngineResult process(int bpm, DateTime now) {
-    if (!isValid(bpm)) return EngineResult(_state, _smoothed, false, null);
-    final lv = _lastValid;
-    if (lv != null && now.difference(lv) > signalLostAfter) {
+  EngineResult process(int bpm, DateTime measuredAt, {DateTime? now}) {
+    final checkedAt = now ?? measuredAt;
+    final last = _lastValid;
+    if (!isValid(bpm) || measuredAt.isAfter(checkedAt) ||
+        (last != null && !measuredAt.isAfter(last))) {
+      return EngineResult(_state, _smoothed, false, null);
+    }
+    final interrupted = signalLost(checkedAt);
+    _lastValid = measuredAt;
+    // A delayed sample can be displayed as history, never used for alert decisions.
+    if (signalLost(checkedAt)) return EngineResult(_state, null, true, null);
+    if (interrupted) {
       _w.clear();
       _breachStart = null;
       _breachType = null;
     }
-    _lastValid = now;
     _w.addLast(bpm);
     while (_w.length > windowSize) {
       _w.removeFirst();
@@ -77,12 +92,12 @@ class AnalysisEngine {
     } else {
       if (type != _breachType) {
         _breachType = type;
-        _breachStart = now;
+        _breachStart = measuredAt;
       }
-      final dur = now.difference(_breachStart!).inSeconds;
+      final dur = measuredAt.difference(_breachStart!).inSeconds;
       if (dur >= thresholds.minDurationS) {
         _state = Severity.critical;
-        if (_canAlert(type, now)) {
+        if (_canAlert(type, measuredAt)) {
           final rule = type == 'bradycardia'
               ? 'bpm_lissé < ${thresholds.low} pendant >= ${thresholds.minDurationS}s'
               : 'bpm_lissé > ${thresholds.high} pendant >= ${thresholds.minDurationS}s';
@@ -98,12 +113,11 @@ class AnalysisEngine {
 
 
   AlertDraft? checkSignal(DateTime now) {
-    final lv = _lastValid;
-    if (lv == null || now.difference(lv) < signalLostAfter) return null;
+    if (!signalLost(now)) return null;
     if (!_canAlert('signal_lost', now)) return null;
     return AlertDraft(type: 'signal_lost', severityName: 'attention',
         rule: 'aucune mesure valide pendant >= ${signalLostAfter.inSeconds}s',
-        durationS: now.difference(lv).inSeconds, low: thresholds.low, high: thresholds.high);
+        durationS: now.difference(_lastValid!).inSeconds, low: thresholds.low, high: thresholds.high);
   }
 
   AlertDraft sos(int? bpm) => AlertDraft(type: 'sos', severityName: 'critical', rule: 'bouton SOS manuel',

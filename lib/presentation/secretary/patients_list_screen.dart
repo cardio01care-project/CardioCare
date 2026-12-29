@@ -27,7 +27,7 @@ class _State extends State<SecretaryPatientsScreen> {
         .toList();
     int count(PatientState s) => all.where((p) => p.state == s).length;
     return ListView(padding: const EdgeInsets.all(16), children: [
-      SecTitle('Liste des patients', '${all.length} patients',
+      SecTitle('Liste des patients', store.officialMode ? store.officialStatus : '${all.length} patients',
           trailing: IconButton.filled(
               style: IconButton.styleFrom(
                   backgroundColor: C.teal,
@@ -78,8 +78,9 @@ class _State extends State<SecretaryPatientsScreen> {
                   const SizedBox(height: 2),
                   Text(p.contact,
                       style: const TextStyle(color: C.muted, fontSize: 12.5)),
-                  Text(p.doctor,
-                      style: const TextStyle(color: C.muted, fontSize: 12.5)),
+                  if (p.requestId != null)
+                    Text(p.doctor,
+                        style: const TextStyle(color: C.muted, fontSize: 12.5)),
                 ])),
             p.state == PatientState.associated
                 ? const StatusChip('Associé', C.ok)

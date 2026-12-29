@@ -12,17 +12,24 @@ class PendingSyncException implements Exception {
   String toString() => message;
 }
 
+class Unavailable implements Exception {
+  const Unavailable();
+  @override
+  String toString() => 'Non disponible';
+}
+
 abstract class CardioApi {
 
   Stream<void> get changes;
 
   Future<DoctorLink> myLink();
 
-  Future<DoctorLink> redeemDoctorCode(String code);
   Future<Thresholds> myThresholds();
-  Future<void> pushMeasurement(int bpm, bool simulated);
+  Future<void> pushMeasurement(int bpm, bool simulated,
+      {String? id, DateTime? measuredAt});
   
-  Future<void> sendAlert(AlertDraft draft, {required bool simulated});
+  Future<void> sendAlert(AlertDraft draft,
+      {required bool simulated, String? id});
   Future<void> addSymptoms(List<String> symptoms, String comment, {String? alertId});
   Future<List<SymptomEntry>> symptoms();
 

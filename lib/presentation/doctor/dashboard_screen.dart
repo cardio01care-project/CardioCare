@@ -2,26 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
-import '../../data/api.dart';
-import '../../data/repositories/local_first_api.dart';
-import '../../data/models.dart';
 import '../../state/app_state.dart';
 import '../alert_tile.dart';
 import 'alert_detail_screen.dart';
+import 'doctor_alerts_view.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key, required this.onNavigate});
   final ValueChanged<int> onNavigate;
   @override
   Widget build(BuildContext context) {
-    final api = context.read<CardioApi>();
     final name = context.watch<AppState>().user!.name;
     final first = name.replaceFirst('Dr. ', '').split(' ').first;
-    return AsyncView<(DashboardStats, List<AlertItem>)>(
-      refreshOn: api.changes,
-      load: () async => (await api.dashboard(), await api.alerts()),
+    return DoctorAlertsView(
       builder: (c, d) {
-        final (s, alerts) = d;
+        final alerts = d.alerts;
+        final s = d.stats;
         return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
           Row(children: [
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -49,18 +45,7 @@ class DashboardScreen extends StatelessWidget {
             Expanded(child: _Quick(Icons.bar_chart_rounded, 'Rapports', 'Statistiques', () => onNavigate(3))),
           ]),
           const SizedBox(height: 14),
-          if (api is LocalFirstApi && api.patientsCachedAt != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                api.patientsFromCache
-                    ? 'Hors ligne : données de ${_when(api.patientsCachedAt!)}'
-                    : 'Dernière synchronisation : ${_when(api.patientsCachedAt!)}',
-                style: TextStyle(
-                    fontSize: 12,
-                    color: api.patientsFromCache ? C.warn : C.muted),
-              ),
-            ),
+          if (context.watch<AppState>().isOfflineAuthorized) const Text('Hors ligne • Dernières données synchronisées'),
           const DisclaimerNote(compact: true),
         ]);
       },
@@ -68,17 +53,9 @@ class DashboardScreen extends StatelessWidget {
   }
 }
 
-String _when(DateTime d) {
-  final diff = DateTime.now().difference(d);
-  if (diff.inMinutes < 1) return 'à l’instant';
-  if (diff.inMinutes < 60) return 'il y a ${diff.inMinutes} min';
-  if (diff.inHours < 24) return 'il y a ${diff.inHours} h';
-  return 'il y a ${diff.inDays} j';
-}
-
 class _Stat extends StatelessWidget {
   const _Stat(this.n, this.label, this.icon, this.color, this.onTap);
-  final int n;
+  final int? n;
   final String label;
   final IconData icon;
   final Color color;
@@ -94,7 +71,8 @@ class _Stat extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Icon(icon, color: Colors.white, size: 22),
               const SizedBox(height: 6),
-              TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: n.toDouble()), duration: const Duration(milliseconds: 700),
+              if (n == null) const Text('Non disponible', style: TextStyle(color: Colors.white))
+              else TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: n!.toDouble()), duration: const Duration(milliseconds: 700),
                   builder: (_, v, __) => Text('${v.round()}', style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900, height: 1))),
               Text(label, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600)),
             ]),

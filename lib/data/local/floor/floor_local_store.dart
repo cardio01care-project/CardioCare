@@ -1,3 +1,5 @@
+import '../medical_pull_revision.dart';
+import '../medical_pull_store.dart';
 import 'package:floor_community/floor.dart';
 
 import '../local_db.dart';
@@ -9,7 +11,24 @@ import 'mappers.dart';
 /// [LocalDb] implémenté avec Floor (SQLite). Remplace l'ancien accès sqflite
 /// brut : même fichier de base (`cardiocare_local.db`), mêmes tables, mêmes
 /// colonnes pour les données du patient.
-class FloorLocalStore implements LocalDb {
+class FloorLocalStore implements LocalDb, MedicalPullStore {
+  @override
+  Future<bool> mergePulled(
+    LocalTable table,
+    Map<String, Object?> row, {
+    required String patientId,
+    int? serverRevision,
+  }) async {
+    final clean = MedicalPullRow.validate(table, row, patientId);
+
+    return MedicalPullRevision.merge(
+      _db.database,
+      table,
+      clean,
+      serverRevision,
+    );
+  }
+
   FloorLocalStore._(this._db);
 
   final AppDatabase _db;
@@ -47,18 +66,15 @@ class FloorLocalStore implements LocalDb {
   ];
 
   /// Ouvre (ou crée / migre) la base. Lance une exception si SQLite n'est pas
-  /// disponible (voir `openLocalStore`, qui prévoit un repli en mémoire).
+  /// disponible.
   static Future<FloorLocalStore> open(
       {String fileName = 'cardiocare_local.db'}) async {
-    final db = await $FloorAppDatabase
-        .databaseBuilder(fileName)
-        .addMigrations([migration1to2])
-        .addCallback(Callback(onOpen: (database) async {
-          for (final sql in _indexes) {
-            await database.execute(sql);
-          }
-        }))
-        .build();
+    final db = await $FloorAppDatabase.databaseBuilder(fileName).addMigrations(
+        [migration1to2]).addCallback(Callback(onOpen: (database) async {
+      for (final sql in _indexes) {
+        await database.execute(sql);
+      }
+    })).build();
     return FloorLocalStore._(db);
   }
 
@@ -102,24 +118,17 @@ class FloorLocalStore implements LocalDb {
   @override
   Future<List<Map<String, Object?>>> unsynced(LocalTable table,
       {int limit = 200, String? patientId}) async {
-    final synced = SyncStatus.synced.name;
-    switch (table) {
-      case LocalTable.measurements:
-        final r = patientId == null
-            ? await _db.measurementDao.unsynced(synced, limit)
-            : await _db.measurementDao.unsyncedFor(synced, patientId, limit);
-        return [for (final e in r) e.toMap()];
-      case LocalTable.alerts:
-        final r = patientId == null
-            ? await _db.alertDao.unsynced(synced, limit)
-            : await _db.alertDao.unsyncedFor(synced, patientId, limit);
-        return [for (final e in r) e.toMap()];
-      case LocalTable.symptoms:
-        final r = patientId == null
-            ? await _db.symptomDao.unsynced(synced, limit)
-            : await _db.symptomDao.unsyncedFor(synced, patientId, limit);
-        return [for (final e in r) e.toMap()];
-    }
+    // Filtrer avant LIMIT pour ne jamais masquer les lignes suivantes.
+    return _db.database.query(
+      table.sqlName,
+      where: 'sync_status NOT IN (?, ?)${patientId == null ? '' : ' AND patient_id = ?'}',
+      whereArgs: [SyncStatus.synced.name, SyncStatus.quarantined.name,
+        if (patientId != null) patientId],
+      orderBy: table == LocalTable.alerts
+          ? "CASE WHEN type = 'sos' THEN 0 ELSE 1 END, created_at ASC"
+          : 'created_at ASC',
+      limit: limit,
+    );
   }
 
   @override

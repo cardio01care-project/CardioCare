@@ -1,3 +1,8 @@
 {
-    "cmake.sourceDirectory": "C:/Users/conan/Desktop/projet/CardioCare/linux"
+    "debug.onTaskErrors": "abort",
+    "cmake.sourceDirectory": "C:/Users/conan/Desktop/projet/CardioCare/linux",
+    "json.schemaDownload.trustedDomains": {
+        "https://supabase.com/schemas/": true
+    },
+    "java.configuration.updateBuildConfiguration": "interactive"
 }

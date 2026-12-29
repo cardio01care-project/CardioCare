@@ -8,8 +8,9 @@ import '../../data/models.dart';
 
 /// Journal des symptômes. [standalone] = ouvert depuis une alerte (avec bouton retour).
 class SymptomsScreen extends StatefulWidget {
-  const SymptomsScreen({super.key, this.standalone = false});
+  const SymptomsScreen({super.key, this.standalone = false, this.alertId});
   final bool standalone;
+  final String? alertId;
   @override
   State<SymptomsScreen> createState() => _SymptomsScreenState();
 }
@@ -25,7 +26,8 @@ class _SymptomsScreenState extends State<SymptomsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sélectionnez au moins un symptôme.')));
       return;
     }
-    await context.read<CardioApi>().addSymptoms(_sel.toList(), _comment.text.trim());
+    await context.read<CardioApi>().addSymptoms(
+        _sel.toList(), _comment.text.trim(), alertId: widget.alertId);
     if (!mounted) return;
     setState(() { _sel.clear(); _comment.clear(); _listKey = UniqueKey(); });
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Symptômes enregistrés.')));

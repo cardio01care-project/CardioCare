@@ -5,161 +5,22 @@ import '../../core/widgets.dart';
 import '../../data/models.dart';
 import '../../domain/monitor_controller.dart';
 import '../../state/app_state.dart';
-import 'link_doctor_screen.dart';
+import 'display_preferences_screen.dart';
 import 'notifications_settings_screen.dart';
-import 'security_screen.dart';
+import '../login/commun/change_password_screen.dart';
 import 'thresholds_info_screen.dart';
 
 class PatientProfileScreen extends StatelessWidget {
   const PatientProfileScreen({super.key});
-
-  Future<void> _showConsentDetails(
-    BuildContext context,
-    bool consentAccepted,
-    String? doctorName,
-  ) async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Consentement'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  consentAccepted
-                      ? Icons.check_circle_rounded
-                      : Icons.info_outline_rounded,
-                  color: consentAccepted ? C.ok : C.muted,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    consentAccepted
-                        ? 'Partage des données : Accepté'
-                        : 'Partage des données : non actif',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              'Le partage peut concerner les informations suivantes :',
-            ),
-            const SizedBox(height: 8),
-            const _ConsentInfoRow('Mesures cardiaques (BPM)'),
-            const _ConsentInfoRow('Alertes et anomalies détectées'),
-            const _ConsentInfoRow('Historique du suivi cardiaque'),
-            if (doctorName != null && doctorName.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text('Médecin associé : $doctorName'),
-            ],
-            const SizedBox(height: 12),
-            const Text(
-              'Cette interface est une présentation frontend. La gestion réelle du consentement sera connectée au backend.',
-              style: TextStyle(fontSize: 12, color: C.muted),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Fermer'),
-          ),
-          if (consentAccepted)
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                _confirmConsentRevocation(context);
-              },
-              child: const Text(
-                'Révoquer mon consentement',
-                style: TextStyle(color: C.crit),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _confirmConsentRevocation(BuildContext context) async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: const Color(0xFFF8E6E6),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(28),
-        ),
-        title: const Text(
-          'Révoquer le consentement ?',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        content: const Text(
-          'Voulez-vous vraiment demander la révocation de votre consentement au partage de vos données cardiaques ?',
-        ),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 54,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: C.crit,
-                      side: const BorderSide(color: C.crit),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: const Text('Annuler'),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SizedBox(
-                  height: 54,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: C.crit,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(dialogContext);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'La révocation sera activée après la connexion au backend.',
-                          ),
-                        ),
-                      );
-                    },
-                    child: const Text('Confirmer'),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final u = app.user!;
     final link = app.link;
-    final ok = link.status == LinkStatus.accepted;
-    final thresholds = context.watch<MonitorController>().thresholds;
+    final loading = app.linkLoading && !app.isOfflineAuthorized;
+    final available = app.linkVerified && !app.isOfflineAuthorized;
+    final ok = available && link.status == LinkStatus.accepted;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -205,25 +66,14 @@ class PatientProfileScreen extends StatelessWidget {
           icon: ok ? Icons.check_circle_rounded : Icons.hourglass_top_rounded,
           color: ok ? C.ok : C.warn,
           title: 'Médecin associé',
-          subtitle: link.status == LinkStatus.none
-              ? 'Aucun médecin associé'
-              : '${link.doctorName ?? ''}${link.specialty != null ? '\n${link.specialty}' : ''}',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const LinkDoctorScreen()),
-          ),
-        ),
-        _Tile(
-          icon: Icons.verified_user_rounded,
-          color: ok ? const Color(0xFF0D9488) : C.muted,
-          title: 'Consentement',
-          subtitle: ok
-              ? 'Partage des données : Accepté'
-              : 'Partage des données : non actif',
-          onTap: () => _showConsentDetails(
-            context,
-            ok,
-            link.doctorName,
-          ),
+          loading: loading,
+          subtitle: loading
+              ? 'Chargement…'
+              : !available
+              ? 'Non disponible'
+              : ok
+                  ? link.doctorName ?? 'Non disponible'
+                  : 'Aucun médecin associé',
         ),
         _Tile(
           icon: Icons.notifications_none_rounded,
@@ -241,7 +91,7 @@ class PatientProfileScreen extends StatelessWidget {
           color: C.blue,
           title: 'Seuils de détection',
           subtitle:
-              'Définis par votre médecin : ${thresholds.low}–${thresholds.high} BPM',
+              'Non disponible',
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => const ThresholdsInfoScreen(),
@@ -249,13 +99,22 @@ class PatientProfileScreen extends StatelessWidget {
           ),
         ),
         _Tile(
+          icon: Icons.palette_outlined,
+          color: C.red,
+          title: 'Préférences d’affichage',
+          subtitle: 'Thème de l’application',
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const DisplayPreferencesScreen()),
+          ),
+        ),
+        _Tile(
           icon: Icons.lock_outline_rounded,
           color: C.red,
-          title: 'Sécurité',
+          title: 'Sécurité (mot de passe)',
           subtitle: 'Modifier votre mot de passe',
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => const PatientSecurityScreen(),
+              builder: (_) => const ChangePasswordScreen(),
             ),
           ),
         ),
@@ -287,30 +146,32 @@ class PatientProfileScreen extends StatelessWidget {
           icon: const Icon(Icons.logout_rounded),
           label: const Text('Se déconnecter'),
           onPressed: () async {
-            await context.read<MonitorController>().stop();
-            if (context.mounted) await context.read<AppState>().signOut();
+            final monitor = context.read<MonitorController>();
+            await monitor.stop();
+            if (!context.mounted) return;
+            if (monitor.unsavedMeasurementCount > 0) {
+              final proceed = await showDialog<bool>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text('Mesures non enregistrées'),
+                  content: const Text('Des mesures ne sont pas encore enregistrées. '
+                      'La déconnexion peut entraîner leur perte.'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+                        child: const Text('Rester et réessayer')),
+                    TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+                        child: const Text('Se déconnecter')),
+                  ],
+                ),
+              );
+              if (proceed != true || !context.mounted) return;
+            }
+            await context.read<AppState>().signOut();
           },
         ),
       ],
     );
   }
-}
-
-class _ConsentInfoRow extends StatelessWidget {
-  const _ConsentInfoRow(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          children: [
-            const Icon(Icons.check_rounded, size: 17, color: C.ok),
-            const SizedBox(width: 7),
-            Expanded(child: Text(label)),
-          ],
-        ),
-      );
 }
 
 class _Tile extends StatelessWidget {
@@ -319,12 +180,14 @@ class _Tile extends StatelessWidget {
     required this.color,
     required this.title,
     required this.subtitle,
+    this.loading = false,
     this.onTap,
   });
 
   final IconData icon;
   final Color color;
   final String title, subtitle;
+  final bool loading;
   final VoidCallback? onTap;
 
   @override
@@ -334,7 +197,13 @@ class _Tile extends StatelessWidget {
         onTap: onTap,
         child: Row(
           children: [
-            Icon(icon, color: color),
+            if (loading)
+              const SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Icon(icon, color: color),
             const SizedBox(width: 14),
             Expanded(
               child: Column(

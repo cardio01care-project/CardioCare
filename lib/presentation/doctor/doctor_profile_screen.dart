@@ -4,9 +4,8 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../state/app_state.dart';
 import 'create_secretary_screen.dart';
-import 'link_patient_screen.dart';
 import 'display_preferences_screen.dart';
-import 'security_screen.dart';
+import '../login/commun/change_password_screen.dart';
 import 'account_information_screen.dart';
 
 class DoctorProfileScreen extends StatefulWidget {
@@ -77,18 +76,6 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               const Divider(height: 1),
 
               ListTile(
-                leading: const _Badge(Icons.person_add_alt_1_rounded, C.blue),
-                title: const Text('Associer un patient'),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const LinkPatientScreen(),
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-
-              ListTile(
                 leading: const _Badge(Icons.headset_mic_outlined, C.teal),
                 title: const Text('Ma secrétaire'),
                 subtitle: const Text('Créer un compte assistant médical'),
@@ -120,7 +107,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => const SecurityScreen(),
+                    builder: (_) => const ChangePasswordScreen(),
                   ),
                 ),
               ),
